@@ -9,6 +9,7 @@ import {
 } from '../types/personaliza';
 
 export const PERMISSOES_ADMIN: PermissoesUsuario = {
+  dashboard: true,
   pedidos: true,
   cadastrarPedido: true,
   editarPedido: true,
@@ -26,6 +27,7 @@ export const PERMISSOES_ADMIN: PermissoesUsuario = {
 };
 
 export const PERMISSOES_OPERACIONAL: PermissoesUsuario = {
+  dashboard: false,
   pedidos: true,
   cadastrarPedido: false,
   editarPedido: false,
@@ -43,6 +45,7 @@ export const PERMISSOES_OPERACIONAL: PermissoesUsuario = {
 };
 
 export const PERMISSOES_ANALISE: PermissoesUsuario = {
+  dashboard: false,
   pedidos: true,
   cadastrarPedido: false,
   editarPedido: true,
@@ -60,6 +63,7 @@ export const PERMISSOES_ANALISE: PermissoesUsuario = {
 };
 
 export const PERMISSOES_COMERCIAL: PermissoesUsuario = {
+  dashboard: false,
   pedidos: true,
   cadastrarPedido: true,
   editarPedido: true,
