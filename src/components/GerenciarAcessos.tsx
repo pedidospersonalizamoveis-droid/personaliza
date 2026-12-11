@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Shield, Save, Check } from 'lucide-react';
 import { PermissoesUsuario, UsuarioSistema } from '../types/personaliza';
 
@@ -8,6 +8,7 @@ interface GerenciarAcessosProps {
 }
 
 const LISTA_PERMISSOES: { key: keyof PermissoesUsuario; label: string }[] = [
+  { key: 'dashboard', label: 'Dashboard' },
   { key: 'pedidos', label: 'Visualizar Pedidos' },
   { key: 'cadastrarPedido', label: 'Cadastrar Pedido' },
   { key: 'editarPedido', label: 'Editar Pedido' },
@@ -43,6 +44,14 @@ export function GerenciarAcessos({ usuarios, onSalvarUsuario }: GerenciarAcessos
     return mapa;
   });
   const [salvoId, setSalvoId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const mapa: Record<string, UsuarioSistema> = {};
+    usuarios.forEach((u) => {
+      mapa[u.id] = { ...u, permissoes: { ...u.permissoes } };
+    });
+    setEditando(mapa);
+  }, [usuarios]);
 
   function atualizarCampo(id: string, campo: keyof UsuarioSistema, valor: unknown) {
     setEditando((prev) => ({
