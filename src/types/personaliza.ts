@@ -106,6 +106,9 @@ export interface Pedido {
   id: string;
   numero: string;
   modoTeste: boolean;
+  prontaEntrega?: boolean;
+  modalidadeProntaEntrega?: 'retirada' | 'entrega';
+  dataRetirada?: string;
   dataVenda: string;
   cliente: string;
   telefone: string;
