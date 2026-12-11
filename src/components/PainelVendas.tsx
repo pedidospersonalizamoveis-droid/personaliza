@@ -6,6 +6,24 @@ interface PainelVendasProps {
   pedidos: Pedido[];
 }
 
+function obterDataLocalISO() {
+  const d = new Date();
+  const ano = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
+function prontaEntregaLiberadaNoPainel(p: Pedido, hojeISO: string): boolean {
+  if (!p.prontaEntrega) return true;
+  if (p.status === 'Cancelado') return true;
+  if (p.status === 'Entregue') return true;
+  if (p.modalidadeProntaEntrega === 'retirada' && p.dataRetirada && p.dataRetirada <= hojeISO) {
+    return true;
+  }
+  return false;
+}
+
 export function PainelVendas({ pedidos }: PainelVendasProps) {
   const [de, setDe] = useState('');
   const [ate, setAte] = useState('');
@@ -13,17 +31,28 @@ export function PainelVendas({ pedidos }: PainelVendasProps) {
   const [canal, setCanal] = useState('');
   const [incluirTeste, setIncluirTeste] = useState(false);
 
+  const hojeISO = obterDataLocalISO();
+
+  const aguardandoConfirmacaoProntaEntrega = useMemo(() => {
+    return pedidos.filter((p) => {
+      if (!incluirTeste && p.modoTeste) return false;
+      if (p.status === 'Rascunho' || p.status === 'Cancelado') return false;
+      return Boolean(p.prontaEntrega) && !prontaEntregaLiberadaNoPainel(p, hojeISO);
+    }).length;
+  }, [pedidos, incluirTeste, hojeISO]);
+
   const filtrados = useMemo(() => {
     return pedidos.filter((p) => {
       if (!incluirTeste && p.modoTeste) return false;
       if (p.status === 'Rascunho') return false;
+      if (!prontaEntregaLiberadaNoPainel(p, hojeISO)) return false;
       if (de && p.dataVenda < de) return false;
       if (ate && p.dataVenda > ate) return false;
       if (vendedor && !p.vendedor.toLowerCase().includes(vendedor.toLowerCase())) return false;
       if (canal && !p.canalVenda.toLowerCase().includes(canal.toLowerCase())) return false;
       return true;
     });
-  }, [pedidos, de, ate, vendedor, canal, incluirTeste]);
+  }, [pedidos, de, ate, vendedor, canal, incluirTeste, hojeISO]);
 
   const vendasAtivas = useMemo(
     () => filtrados.filter((p) => p.status !== 'Cancelado'),
@@ -66,6 +95,14 @@ export function PainelVendas({ pedidos }: PainelVendasProps) {
           Uma visão real do período, sem confundir pedido vendido com faturamento ou recebimento.
         </p>
       </div>
+
+      {aguardandoConfirmacaoProntaEntrega > 0 && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+          Há <strong>{aguardandoConfirmacaoProntaEntrega}</strong> venda(s) a pronta entrega
+          aguardando confirmação de entrega ou data de retirada (entrarão automaticamente neste
+          painel assim que forem finalizadas).
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-[#E5DDD5] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
         <div>
@@ -224,6 +261,11 @@ export function PainelVendas({ pedidos }: PainelVendasProps) {
                             TESTE
                           </span>
                         )}
+                        {p.prontaEntrega && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                            PRONTA ENTREGA
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-[#8D6E63]">
                         {formatarDataCurta(p.dataVenda)}
@@ -252,7 +294,7 @@ export function PainelVendas({ pedidos }: PainelVendasProps) {
                     </td>
                     <td className="py-3 px-4">
                       <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-[#EFE9E1] text-[#4E342E]">
-                        {p.status}
+                        {p.prontaEntrega && p.status !== 'Entregue' ? 'Entregue' : p.status}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-right font-semibold text-[#3E2723] whitespace-nowrap">
