@@ -73,9 +73,6 @@ type TelaAtiva =
   | 'acessos';
 
 function garantirPermissoes(usuario: UsuarioSistema): UsuarioSistema {
-  if (usuario.permissoes && typeof usuario.permissoes.pedidos === 'boolean') {
-    return usuario;
-  }
   const perfil = String(usuario.perfil || '').trim().toUpperCase();
   const padrao =
     perfil === 'ADMIN'
@@ -85,6 +82,16 @@ function garantirPermissoes(usuario: UsuarioSistema): UsuarioSistema {
       : perfil === 'ANALISE_TECNICA'
       ? PERMISSOES_ANALISE
       : PERMISSOES_COMERCIAL;
+
+  if (usuario.permissoes && typeof usuario.permissoes.pedidos === 'boolean') {
+    return {
+      ...usuario,
+      permissoes: {
+        ...padrao,
+        ...usuario.permissoes,
+      },
+    };
+  }
 
   return {
     ...usuario,
@@ -170,7 +177,13 @@ export default function App() {
     const usuarioSeguro = garantirPermissoes(autorizado);
     setModoDemo(false);
     setUsuarioAtual(usuarioSeguro);
-    setTela(usuarioSeguro.permissoes.pedidos ? 'pedidos' : 'vendas');
+    setTela(
+      usuarioSeguro.permissoes.pedidos
+        ? 'pedidos'
+        : usuarioSeguro.permissoes.dashboard
+        ? 'dashboard'
+        : 'vendas'
+    );
   }
 
   async function handleLoginGoogle() {
@@ -394,7 +407,7 @@ export default function App() {
       id: 'dashboard',
       label: 'Dashboard',
       icon: <LayoutDashboard className="w-4 h-4" />,
-      visivel: perms.pedidos || perms.indicadores || perms.painelVendas,
+      visivel: Boolean(perms.dashboard),
     },
     { id: 'pedidos', label: 'Pedidos', icon: <ClipboardList className="w-4 h-4" />, visivel: perms.pedidos },
     { id: 'novo-pedido', label: 'Novo pedido', icon: <PlusCircle className="w-4 h-4" />, visivel: perms.cadastrarPedido },
@@ -521,7 +534,7 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 lg:p-8">
-          {tela === 'dashboard' && (
+          {tela === 'dashboard' && perms.dashboard && (
             <Dashboard
               pedidos={pedidos}
               onSelecionarPedido={(p) => {
