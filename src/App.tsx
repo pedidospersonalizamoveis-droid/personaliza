@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   ClipboardList,
@@ -52,7 +52,7 @@ import {
 } from './services/personalizaService';
 import { LoginScreen } from './components/LoginScreen';
 import { Dashboard } from './components/Dashboard';
-import { PedidosList } from './components/PedidosList';
+import { AbaPedidos, PedidosList } from './components/PedidosList';
 import { NovoPedidoForm } from './components/NovoPedidoForm';
 import { PedidoDetalhes } from './components/PedidoDetalhes';
 import { CadastrosPanel } from './components/CadastrosPanel';
@@ -71,6 +71,14 @@ type TelaAtiva =
   | 'cadastros'
   | 'relatorios'
   | 'acessos';
+
+function obterDataLocalISO() {
+  const d = new Date();
+  const ano = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
 
 function garantirPermissoes(usuario: UsuarioSistema): UsuarioSistema {
   const perfil = String(usuario.perfil || '').trim().toUpperCase();
@@ -106,6 +114,7 @@ export default function App() {
   const [carregandoAuth, setCarregandoAuth] = useState(false);
 
   const [tela, setTela] = useState<TelaAtiva>('pedidos');
+  const [abaPedidosInicial, setAbaPedidosInicial] = useState<AbaPedidos>('todos');
   const [menuAberto, setMenuAberto] = useState(false);
   const [mostrarNotificacoes, setMostrarNotificacoes] = useState(false);
 
@@ -116,6 +125,8 @@ export default function App() {
     useState<Record<CategoriaCadastro, ItemCadastro[]>>(CADASTROS_INICIAIS);
   const [usuarios, setUsuarios] = useState<UsuarioSistema[]>(SLOTS_INICIAIS_USUARIOS);
   const [notificacoes, setNotificacoes] = useState<NotificacaoSistema[]>([]);
+
+  const autoFinalizadosRef = useRef<Set<string>>(new Set());
 
   // Sincronização em tempo real com Firebase quando conectado em produção
   useEffect(() => {
@@ -164,6 +175,39 @@ export default function App() {
       unsubUsers();
     };
   }, [usuarioAtual, modoDemo]);
+
+  // Finalização automática de Retirada na Loja (Pronta Entrega) quando chega o dia agendado
+  useEffect(() => {
+    if (!usuarioAtual) return;
+    const podeAtualizar =
+      usuarioAtual.permissoes?.entregas || usuarioAtual.permissoes?.editarPedido;
+    if (!podeAtualizar) return;
+
+    const hojeISO = obterDataLocalISO();
+    const prontosParaFinalizar = pedidos.filter(
+      (p) =>
+        p.prontaEntrega &&
+        p.modalidadeProntaEntrega === 'retirada' &&
+        p.status === 'Em expedição' &&
+        Boolean(p.dataRetirada) &&
+        p.dataRetirada! <= hojeISO &&
+        !autoFinalizadosRef.current.has(p.id)
+    );
+
+    if (prontosParaFinalizar.length === 0) return;
+
+    prontosParaFinalizar.forEach((p) => {
+      autoFinalizadosRef.current.add(p.id);
+      const restante = Math.max(1, p.quantidadeTotalSolicitada - p.quantidadeTotalEntregue);
+      void handleAvancarEtapa({
+        pedido: p,
+        novaEtapa: 'Entregue',
+        acao: 'Retirada na loja finalizada na data agendada',
+        observacao: 'Finalização automática no dia da retirada (pronta entrega).',
+        quantidadeEntregueAgora: restante,
+      });
+    });
+  }, [pedidos, usuarioAtual]);
 
   async function finalizarLoginFirebase(email: string) {
     const autorizado = await buscarUsuarioAutorizado(email);
@@ -277,6 +321,12 @@ export default function App() {
         },
         ...prev,
       ]);
+    }
+
+    if (novoPedido.prontaEntrega && novoPedido.modalidadeProntaEntrega === 'entrega') {
+      setAbaPedidosInicial('entregas');
+      setTela('pedidos');
+      return;
     }
 
     setPedidoSelecionadoId(idFinal);
@@ -450,6 +500,7 @@ export default function App() {
                 key={m.id}
                 type="button"
                 onClick={() => {
+                  if (m.id === 'pedidos') setAbaPedidosInicial('todos');
                   setTela(m.id);
                   setMenuAberto(false);
                 }}
@@ -548,6 +599,7 @@ export default function App() {
             <PedidosList
               pedidos={pedidos}
               podeCadastrar={perms.cadastrarPedido}
+              abaInicial={abaPedidosInicial}
               onNovoPedido={() => setTela('novo-pedido')}
               onSelecionarPedido={(p) => {
                 setPedidoSelecionadoId(p.id);
