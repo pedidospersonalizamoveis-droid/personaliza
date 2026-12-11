@@ -14,6 +14,7 @@ export type StatusPedido =
 export type PerfilUsuario = 'ADMIN' | 'OPERACIONAL' | 'ANALISE_TECNICA' | 'COMERCIAL';
 
 export interface PermissoesUsuario {
+  dashboard: boolean;
   pedidos: boolean;
   cadastrarPedido: boolean;
   editarPedido: boolean;
