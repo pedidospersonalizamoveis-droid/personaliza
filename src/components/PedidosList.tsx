@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   Plus,
@@ -6,6 +6,8 @@ import {
   Clock,
   Eye,
   Filter,
+  Truck,
+  PackageCheck,
 } from 'lucide-react';
 import { Pedido, StatusPedido } from '../types/personaliza';
 import {
@@ -14,9 +16,12 @@ import {
   pedidoEstaAtrasado,
 } from '../utils/metrics';
 
+export type AbaPedidos = 'todos' | 'entregas' | 'pronta-entrega';
+
 interface PedidosListProps {
   pedidos: Pedido[];
   podeCadastrar: boolean;
+  abaInicial?: AbaPedidos;
   onNovoPedido: () => void;
   onSelecionarPedido: (pedido: Pedido) => void;
 }
@@ -57,12 +62,23 @@ export function corBadgeStatus(status: StatusPedido): string {
   }
 }
 
+function textoStatusPedido(p: Pedido): string {
+  if (p.prontaEntrega && p.status === 'Em expedição') {
+    return p.modalidadeProntaEntrega === 'retirada'
+      ? 'Aguardando retirada'
+      : 'Aguardando entrega';
+  }
+  return p.status;
+}
+
 export function PedidosList({
   pedidos,
   podeCadastrar,
+  abaInicial = 'todos',
   onNovoPedido,
   onSelecionarPedido,
 }: PedidosListProps) {
+  const [abaLista, setAbaLista] = useState<AbaPedidos>(abaInicial);
   const [busca, setBusca] = useState('');
   const [situacao, setSituacao] = useState<string>('Todas');
   const [vendedorFiltro, setVendedorFiltro] = useState<string>('Todos');
@@ -70,6 +86,20 @@ export function PedidosList({
   const [dataFim, setDataFim] = useState('');
   const [incluirTeste, setIncluirTeste] = useState(true);
   const [somenteAtrasados, setSomenteAtrasados] = useState(false);
+
+  useEffect(() => {
+    setAbaLista(abaInicial);
+  }, [abaInicial]);
+
+  const totalAguardandoEntrega = useMemo(
+    () => pedidos.filter((p) => p.status === 'Em expedição').length,
+    [pedidos]
+  );
+
+  const totalProntaEntrega = useMemo(
+    () => pedidos.filter((p) => Boolean(p.prontaEntrega)).length,
+    [pedidos]
+  );
 
   const vendedoresDisponiveis = useMemo(() => {
     const set = new Set<string>();
@@ -82,6 +112,8 @@ export function PedidosList({
   const pedidosFiltrados = useMemo(() => {
     const termo = busca.trim().toLowerCase();
     return pedidos.filter((p) => {
+      if (abaLista === 'entregas' && p.status !== 'Em expedição') return false;
+      if (abaLista === 'pronta-entrega' && !p.prontaEntrega) return false;
       if (!incluirTeste && p.modoTeste) return false;
       if (situacao !== 'Todas' && p.status !== situacao) return false;
       if (vendedorFiltro !== 'Todos' && p.vendedor !== vendedorFiltro) return false;
@@ -103,6 +135,7 @@ export function PedidosList({
     });
   }, [
     pedidos,
+    abaLista,
     busca,
     situacao,
     vendedorFiltro,
@@ -118,7 +151,7 @@ export function PedidosList({
         <div>
           <h1 className="text-2xl font-bold text-[#3E2723]">Pedidos</h1>
           <p className="text-sm text-[#795548]">
-            Acompanhe o andamento, prazos validados e histórico de cada pedido.
+            Acompanhe o andamento, prazos validados, entregas e histórico de cada pedido.
           </p>
         </div>
         {podeCadastrar && (
@@ -131,6 +164,47 @@ export function PedidosList({
             Novo pedido
           </button>
         )}
+      </div>
+
+      {/* Abas rápidas: Todos | Entregas | Pronta Entrega */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setAbaLista('todos')}
+          className={`px-4 py-2 rounded-xl text-xs font-semibold border transition ${
+            abaLista === 'todos'
+              ? 'bg-[#4E342E] text-white border-[#4E342E]'
+              : 'bg-white text-[#5D4037] border-[#E5DDD5] hover:bg-[#FAF7F4]'
+          }`}
+        >
+          Todos os pedidos ({pedidos.length})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAbaLista('entregas')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border transition ${
+            abaLista === 'entregas'
+              ? 'bg-[#4E342E] text-white border-[#4E342E]'
+              : 'bg-white text-[#5D4037] border-[#E5DDD5] hover:bg-[#FAF7F4]'
+          }`}
+        >
+          <Truck className="w-3.5 h-3.5" />
+          Entregas / Aguardando confirmação ({totalAguardandoEntrega})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setAbaLista('pronta-entrega')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border transition ${
+            abaLista === 'pronta-entrega'
+              ? 'bg-emerald-700 text-white border-emerald-700'
+              : 'bg-white text-emerald-800 border-emerald-200 hover:bg-emerald-50'
+          }`}
+        >
+          <PackageCheck className="w-3.5 h-3.5" />
+          Pronta Entrega ({totalProntaEntrega})
+        </button>
       </div>
 
       {/* Filtros */}
@@ -230,7 +304,7 @@ export function PedidosList({
                 <th className="py-3 px-4">Cliente</th>
                 <th className="py-3 px-4">Vendedor</th>
                 <th className="py-3 px-4">Situação</th>
-                <th className="py-3 px-4">Prazo Validado</th>
+                <th className="py-3 px-4">Prazo / Retirada</th>
                 <th className="py-3 px-4 text-right">Valor Vendido</th>
                 <th className="py-3 px-4 text-right">Ação</th>
               </tr>
@@ -244,7 +318,7 @@ export function PedidosList({
                 </tr>
               ) : (
                 pedidosFiltrados.map((p) => {
-                  const atrasado = pedidoEstaAtrasado(p);
+                  const atrasado = !p.prontaEntrega && pedidoEstaAtrasado(p);
                   return (
                     <tr
                       key={p.id}
@@ -252,7 +326,7 @@ export function PedidosList({
                       className="hover:bg-[#FCFBF9] cursor-pointer transition"
                     >
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-[#3E2723] flex items-center gap-2">
+                        <div className="font-semibold text-[#3E2723] flex flex-wrap items-center gap-1.5">
                           {p.numero}
                           {p.modoTeste ? (
                             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800">
@@ -263,13 +337,20 @@ export function PedidosList({
                               REAL
                             </span>
                           )}
+                          {p.prontaEntrega && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                              PRONTA ENTREGA
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-[#8D6E63]">
                           Venda: {formatarDataCurta(p.dataVenda)}
                         </div>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="font-medium text-[#2C221E]">{p.cliente || 'Sem cliente'}</div>
+                        <div className="font-medium text-[#2C221E]">
+                          {p.cliente || 'Sem cliente'}
+                        </div>
                         <div className="text-xs text-[#8D6E63]">
                           {p.itens.length} item(ns) • {p.quantidadeTotalSolicitada} un.
                         </div>
@@ -282,7 +363,7 @@ export function PedidosList({
                               p.status
                             )}`}
                           >
-                            {p.status}
+                            {textoStatusPedido(p)}
                           </span>
                           {atrasado && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-red-100 text-red-800">
@@ -292,7 +373,19 @@ export function PedidosList({
                         </div>
                       </td>
                       <td className="py-3 px-4 text-xs text-[#5D4037]">
-                        {p.prazoValidado ? (
+                        {p.prontaEntrega ? (
+                          p.modalidadeProntaEntrega === 'retirada' ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-emerald-800">
+                              <Clock className="w-3.5 h-3.5" />
+                              Retirada: {formatarDataCurta(p.dataRetirada || p.prazoValidado)}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-medium text-amber-800">
+                              <Truck className="w-3.5 h-3.5" />
+                              Entrega direta
+                            </span>
+                          )
+                        ) : p.prazoValidado ? (
                           <span className="inline-flex items-center gap-1 font-medium">
                             <Clock className="w-3.5 h-3.5 text-[#8D6E63]" />
                             {formatarDataCurta(p.prazoValidado)}
