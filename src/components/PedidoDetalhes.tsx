@@ -9,6 +9,9 @@ import {
   History,
   Play,
   ShieldCheck,
+  Store,
+  MapPin,
+  PackageCheck,
 } from 'lucide-react';
 import {
   HistoricoMovimentacao,
@@ -53,6 +56,8 @@ const FLUXO_PRINCIPAL: StatusPedido[] = [
   'Entregue',
 ];
 
+const FLUXO_PRONTA_ENTREGA: StatusPedido[] = ['Registrado', 'Em expedição', 'Entregue'];
+
 export function PedidoDetalhes({
   pedido,
   historico,
@@ -71,9 +76,27 @@ export function PedidoDetalhes({
   const [processando, setProcessando] = useState(false);
 
   const perms = usuarioAtual.permissoes;
-  const atrasado = pedidoEstaAtrasado(pedido);
+  const atrasado = !pedido.prontaEntrega && pedidoEstaAtrasado(pedido);
   const otif = avaliarOtifPedido(pedido);
   const historicoDoPedido = historico.filter((h) => h.pedidoId === pedido.id);
+  const ehRetiradaPronta =
+    Boolean(pedido.prontaEntrega) && pedido.modalidadeProntaEntrega === 'retirada';
+  const ehEntregaPronta =
+    Boolean(pedido.prontaEntrega) && pedido.modalidadeProntaEntrega === 'entrega';
+
+  const fluxoExibicao = pedido.prontaEntrega ? FLUXO_PRONTA_ENTREGA : FLUXO_PRINCIPAL;
+
+  function rotuloEtapa(etapa: StatusPedido) {
+    if (!pedido.prontaEntrega) return etapa;
+    if (etapa === 'Registrado') return 'Venda (Pronta Entrega)';
+    if (etapa === 'Em expedição') {
+      return ehRetiradaPronta ? 'Aguardando Retirada' : 'Aguardando Entrega';
+    }
+    if (etapa === 'Entregue') {
+      return ehRetiradaPronta ? 'Retirado / Finalizado' : 'Entregue';
+    }
+    return etapa;
+  }
 
   async function executarAcao(
     novaEtapa: StatusPedido,
@@ -119,15 +142,24 @@ export function PedidoDetalhes({
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-bold text-[#3E2723]">{pedido.numero}</h1>
               <span
                 className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${corBadgeStatus(
                   pedido.status
                 )}`}
               >
-                {pedido.status}
+                {pedido.prontaEntrega && pedido.status === 'Em expedição'
+                  ? ehRetiradaPronta
+                    ? 'Aguardando retirada'
+                    : 'Aguardando entrega'
+                  : pedido.status}
               </span>
+              {pedido.prontaEntrega && (
+                <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                  <PackageCheck className="w-3.5 h-3.5" /> Pronta Entrega
+                </span>
+              )}
               {atrasado && (
                 <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full bg-red-100 text-red-800">
                   <AlertTriangle className="w-3.5 h-3.5" /> Atrasado
@@ -142,19 +174,63 @@ export function PedidoDetalhes({
         </div>
 
         <div className="text-right text-xs text-[#5D4037]">
-          <div>Prazo solicitado: {formatarDataCurta(pedido.prazoSolicitado)}</div>
-          <div className="font-semibold text-[#3E2723]">
-            Prazo validado: {formatarDataCurta(pedido.prazoValidado)}
-          </div>
+          {pedido.prontaEntrega ? (
+            ehRetiradaPronta ? (
+              <div className="font-semibold text-emerald-800">
+                Retirada na loja: {formatarDataCurta(pedido.dataRetirada || pedido.prazoValidado)}
+              </div>
+            ) : (
+              <div className="font-semibold text-[#3E2723]">
+                Entrega direta (Pronta entrega)
+              </div>
+            )
+          ) : (
+            <>
+              <div>Prazo solicitado: {formatarDataCurta(pedido.prazoSolicitado)}</div>
+              <div className="font-semibold text-[#3E2723]">
+                Prazo validado: {formatarDataCurta(pedido.prazoValidado)}
+              </div>
+            </>
+          )}
         </div>
       </div>
+
+      {/* Resumo de Entrega / Retirada para Pronta Entrega */}
+      {pedido.prontaEntrega && (
+        <div className="bg-emerald-50/70 rounded-xl border border-emerald-200 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-900">
+          {ehRetiradaPronta ? (
+            <div className="flex items-center gap-2">
+              <Store className="w-4 h-4 text-emerald-700" />
+              <span>
+                <strong>Retirada na loja</strong> agendada para{' '}
+                <strong>{formatarDataCurta(pedido.dataRetirada || pedido.prazoValidado)}</strong>.
+                {pedido.status !== 'Entregue' &&
+                  ' A venda será finalizada automaticamente nesta data ou ao confirmar a retirada abaixo.'}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-emerald-700" />
+              <span>
+                <strong>Endereço de entrega:</strong> {pedido.enderecoEntrega || 'Não informado'}
+                {pedido.observacoesEntrega ? ` • Obs.: ${pedido.observacoesEntrega}` : ''}
+              </span>
+            </div>
+          )}
+          {ehEntregaPronta && pedido.status !== 'Entregue' && (
+            <span className="font-semibold text-amber-800 bg-amber-100 px-2.5 py-1 rounded-full">
+              Aguardando confirmação para entrar no Painel de Vendas
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Painel de Ações Controladas (Avanço Manual) */}
       {pedido.status !== 'Entregue' && pedido.status !== 'Cancelado' && (
         <div className="bg-white rounded-xl border border-[#D7CCC8] p-5 space-y-4">
           <div className="flex items-center gap-2 text-sm font-bold text-[#3E2723]">
             <Play className="w-4 h-4 text-[#6D4C41]" />
-            Ações autorizadas para a etapa atual ({pedido.status})
+            Ações autorizadas para a etapa atual ({rotuloEtapa(pedido.status)})
           </div>
 
           {erroAcao && (
@@ -191,23 +267,28 @@ export function PedidoDetalhes({
               </div>
             )}
 
-            {pedido.status === 'Em expedição' && perms.entregas && (
-              <div>
-                <label className="block text-xs font-medium text-[#5D4037] mb-1">
-                  Quantidade entregue agora (restante:{' '}
-                  {Math.max(0, pedido.quantidadeTotalSolicitada - pedido.quantidadeTotalEntregue)}{' '}
-                  de {pedido.quantidadeTotalSolicitada})
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max={pedido.quantidadeTotalSolicitada}
-                  value={qtdEntregaInput}
-                  onChange={(e) => setQtdEntregaInput(Number(e.target.value))}
-                  className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
-                />
-              </div>
-            )}
+            {pedido.status === 'Em expedição' &&
+              (perms.entregas || (ehRetiradaPronta && perms.editarPedido)) && (
+                <div>
+                  <label className="block text-xs font-medium text-[#5D4037] mb-1">
+                    {ehRetiradaPronta ? 'Quantidade retirada agora' : 'Quantidade entregue agora'}{' '}
+                    (restante:{' '}
+                    {Math.max(
+                      0,
+                      pedido.quantidadeTotalSolicitada - pedido.quantidadeTotalEntregue
+                    )}{' '}
+                    de {pedido.quantidadeTotalSolicitada})
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max={pedido.quantidadeTotalSolicitada}
+                    value={qtdEntregaInput}
+                    onChange={(e) => setQtdEntregaInput(Number(e.target.value))}
+                    className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
           </div>
 
           <div className="flex flex-wrap gap-2 pt-1">
@@ -309,18 +390,33 @@ export function PedidoDetalhes({
               </button>
             )}
 
-            {pedido.status === 'Em expedição' && perms.entregas && (
-              <button
-                type="button"
-                disabled={processando}
-                onClick={() =>
-                  executarAcao('Entregue', 'Entrega confirmada', { entrega: true })
-                }
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
-              >
-                <Truck className="w-3.5 h-3.5" /> CONFIRMAR ENTREGA
-              </button>
-            )}
+            {pedido.status === 'Em expedição' &&
+              (ehRetiradaPronta ? perms.entregas || perms.editarPedido : perms.entregas) && (
+                <button
+                  type="button"
+                  disabled={processando}
+                  onClick={() =>
+                    executarAcao(
+                      'Entregue',
+                      ehRetiradaPronta
+                        ? 'Retirada na loja confirmada'
+                        : 'Entrega confirmada',
+                      { entrega: true }
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+                >
+                  {ehRetiradaPronta ? (
+                    <>
+                      <Store className="w-3.5 h-3.5" /> CONFIRMAR RETIRADA NA LOJA
+                    </>
+                  ) : (
+                    <>
+                      <Truck className="w-3.5 h-3.5" /> CONFIRMAR ENTREGA
+                    </>
+                  )}
+                </button>
+              )}
 
             {(perms.editarPedido || perms.aprovacaoTecnica) && (
               <button
@@ -340,11 +436,11 @@ export function PedidoDetalhes({
         </div>
       )}
 
-      {/* Resultado OTIF (quando entregue) */}
+      {/* Resultado OTIF / Finalização (quando entregue) */}
       {pedido.status === 'Entregue' && (
         <div
           className={`rounded-xl border p-4 flex flex-wrap items-center justify-between gap-3 ${
-            otif.otif
+            pedido.prontaEntrega || otif.otif
               ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
               : 'bg-red-50 border-red-200 text-red-900'
           }`}
@@ -353,13 +449,21 @@ export function PedidoDetalhes({
             <ShieldCheck className="w-5 h-5" />
             <div>
               <div className="text-sm font-bold">
-                OTIF: {otif.otif ? 'POSITIVO (On Time & In Full)' : 'NEGATIVO'}
+                {pedido.prontaEntrega
+                  ? ehRetiradaPronta
+                    ? 'VENDA FINALIZADA — RETIRADA NA LOJA (PRONTA ENTREGA)'
+                    : 'VENDA FINALIZADA — ENTREGA CONFIRMADA (PRONTA ENTREGA)'
+                  : `OTIF: ${otif.otif ? 'POSITIVO (On Time & In Full)' : 'NEGATIVO'}`}
               </div>
-              <div className="text-xs">{otif.motivoFalha}</div>
+              <div className="text-xs">
+                {pedido.prontaEntrega
+                  ? 'Venda contabilizada no Painel de Vendas.'
+                  : otif.motivoFalha}
+              </div>
             </div>
           </div>
           <div className="text-xs font-medium">
-            Entregue em {formatarDataHora(pedido.dataEntregaEfetiva)} •{' '}
+            Finalizado em {formatarDataHora(pedido.dataEntregaEfetiva)} •{' '}
             {pedido.quantidadeTotalEntregue}/{pedido.quantidadeTotalSolicitada} un.
           </div>
         </div>
@@ -369,11 +473,17 @@ export function PedidoDetalhes({
       <div className="bg-white rounded-xl border border-[#E5DDD5] p-6 space-y-4">
         <h2 className="text-base font-bold text-[#3E2723] flex items-center gap-2">
           <Clock className="w-4 h-4 text-[#6D4C41]" />
-          Linha do Tempo e Lead Time Interno
+          {pedido.prontaEntrega
+            ? 'Fluxo Pronta Entrega (sem produção e aprovação)'
+            : 'Linha do Tempo e Lead Time Interno'}
         </h2>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-          {FLUXO_PRINCIPAL.map((nomeEtapa) => {
+        <div
+          className={`grid grid-cols-1 md:grid-cols-2 ${
+            pedido.prontaEntrega ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+          } gap-3`}
+        >
+          {fluxoExibicao.map((nomeEtapa) => {
             const registro = pedido.etapas.find((e) => e.etapa === nomeEtapa);
             const atual = pedido.status === nomeEtapa;
             const concluida = Boolean(registro?.conclusaoEm);
@@ -393,7 +503,7 @@ export function PedidoDetalhes({
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-[#3E2723]">{nomeEtapa}</span>
+                  <span className="font-bold text-[#3E2723]">{rotuloEtapa(nomeEtapa)}</span>
                   {concluida ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-700" />
                   ) : atual ? (
@@ -414,7 +524,11 @@ export function PedidoDetalhes({
                     </div>
                   </>
                 ) : (
-                  <div className="text-[#8D6E63] pt-2">Etapa futura</div>
+                  <div className="text-[#8D6E63] pt-2">
+                    {pedido.prontaEntrega && pedido.status === 'Entregue'
+                      ? 'Etapa dispensada'
+                      : 'Etapa futura'}
+                  </div>
                 )}
               </div>
             );
