@@ -1,11 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, Paperclip, Save, Send, CheckCircle } from 'lucide-react';
+import {
+  Plus,
+  Trash2,
+  Paperclip,
+  Save,
+  Send,
+  CheckCircle,
+  PackageCheck,
+  Store,
+  Truck,
+} from 'lucide-react';
 import {
   AnexoProduto,
   CategoriaCadastro,
+  EntregaParcial,
   ItemCadastro,
   ItemPedido,
   Pedido,
+  RegistroEtapa,
   StatusPedido,
   UsuarioSistema,
 } from '../types/personaliza';
@@ -18,6 +30,14 @@ interface NovoPedidoFormProps {
   totalPedidosExistentes: number;
   onSalvarPedido: (pedido: Pedido, acaoDescricao: string) => Promise<void>;
   onCancelar: () => void;
+}
+
+function obterDataLocalISO() {
+  const d = new Date();
+  const ano = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
 }
 
 function criarItemVazio(): ItemPedido {
@@ -56,7 +76,7 @@ export function NovoPedidoForm({
   const [salvando, setSalvando] = useState(false);
   const [erroValidacao, setErroValidacao] = useState<string | null>(null);
 
-  const [dataVenda, setDataVenda] = useState(new Date().toISOString().slice(0, 10));
+  const [dataVenda, setDataVenda] = useState(obterDataLocalISO());
   const [cliente, setCliente] = useState('');
   const [telefone, setTelefone] = useState('');
   const [vendedor, setVendedor] = useState('');
@@ -67,12 +87,22 @@ export function NovoPedidoForm({
 
   const [itens, setItens] = useState<ItemPedido[]>([criarItemVazio()]);
 
+  // Fluxo Pronta Entrega na Loja
+  const [prontaEntrega, setProntaEntrega] = useState(false);
+  const [modalidadeProntaEntrega, setModalidadeProntaEntrega] = useState<'retirada' | 'entrega'>(
+    'retirada'
+  );
+  const [dataRetirada, setDataRetirada] = useState(obterDataLocalISO());
+
+  // Fluxo normal (produção)
   const [prazoSolicitado, setPrazoSolicitado] = useState('');
   const [tipoEntrega, setTipoEntrega] = useState('');
   const [montagem, setMontagem] = useState('');
   const [enderecoEntrega, setEnderecoEntrega] = useState('');
   const [observacoesEntrega, setObservacoesEntrega] = useState('');
   const [clienteAprovouEspecificacoes, setClienteAprovouEspecificacoes] = useState(false);
+
+  const hojeISO = obterDataLocalISO();
 
   const ativos = (cat: CategoriaCadastro) =>
     (cadastros[cat] || []).filter((item) => item.ativo);
@@ -89,10 +119,25 @@ export function NovoPedidoForm({
     [itens]
   );
 
+  function alternarProntaEntrega(marcado: boolean) {
+    setProntaEntrega(marcado);
+    setErroValidacao(null);
+    if (marcado) {
+      setItens((prev) => prev.map((it) => ({ ...it, natureza: 'Pronta entrega' })));
+    }
+  }
+
   function atualizarItem(id: string, campo: keyof ItemPedido, valor: unknown) {
-    setItens((prev) =>
-      prev.map((it) => (it.id === id ? { ...it, [campo]: valor } : it))
-    );
+    setItens((prev) => {
+      const atualizados = prev.map((it) => (it.id === id ? { ...it, [campo]: valor } : it));
+      if (campo === 'natureza') {
+        const todosPronta = atualizados.every((it) => it.natureza === 'Pronta entrega');
+        if (todosPronta) {
+          setProntaEntrega(true);
+        }
+      }
+      return atualizados;
+    });
   }
 
   async function handleAnexarArquivos(itemId: string, files: FileList | null) {
@@ -127,6 +172,19 @@ export function NovoPedidoForm({
         setEtapa(2);
         return;
       }
+
+      if (prontaEntrega) {
+        if (modalidadeProntaEntrega === 'retirada' && !dataRetirada) {
+          setErroValidacao('Informe a data da retirada na loja na Etapa 3.');
+          setEtapa(3);
+          return;
+        }
+        if (modalidadeProntaEntrega === 'entrega' && !enderecoEntrega.trim()) {
+          setErroValidacao('Informe o endereço de entrega do cliente na Etapa 3.');
+          setEtapa(3);
+          return;
+        }
+      }
     }
 
     setSalvando(true);
@@ -138,36 +196,146 @@ export function NovoPedidoForm({
       const numero = `${prefixo}-${ano}-${seq}`;
       const valorFinal = valorTotalVendido > 0 ? valorTotalVendido : somaItens;
 
-      const etapasIniciais =
-        statusDestino === 'Em análise técnica'
-          ? [
+      let statusFinal: StatusPedido = statusDestino;
+      let etapasIniciais: RegistroEtapa[] = [];
+      let entregasIniciais: EntregaParcial[] = [];
+      let qtdEntregueInicial = 0;
+      let dataEntregaEfetivaInicial: string | undefined = undefined;
+      let acaoTexto = 'Pedido registrado';
+
+      if (statusDestino === 'Rascunho') {
+        statusFinal = 'Rascunho';
+        etapasIniciais = [
+          {
+            etapa: 'Rascunho',
+            inicioEm: agora,
+            responsavelEmail: usuarioAtual.email,
+            responsavelNome: usuarioAtual.nome,
+          },
+        ];
+        acaoTexto = 'Rascunho salvo';
+      } else if (prontaEntrega) {
+        if (modalidadeProntaEntrega === 'retirada') {
+          const retiradaHojeOuPassada = Boolean(dataRetirada && dataRetirada <= hojeISO);
+          if (retiradaHojeOuPassada) {
+            statusFinal = 'Entregue';
+            qtdEntregueInicial = quantidadeTotal;
+            dataEntregaEfetivaInicial = agora;
+            entregasIniciais = [
               {
-                etapa: 'Registrado' as StatusPedido,
+                id: `ent-${Date.now()}`,
+                dataEntrega: agora,
+                quantidadeEntregue: quantidadeTotal,
+                responsavelNome: usuarioAtual.nome,
+                observacao: 'Venda pronta entrega finalizada com retirada na loja.',
+              },
+            ];
+            etapasIniciais = [
+              {
+                etapa: 'Registrado',
                 inicioEm: agora,
                 conclusaoEm: agora,
                 responsavelEmail: usuarioAtual.email,
                 responsavelNome: usuarioAtual.nome,
+                observacao: 'Pronta entrega — Retirada na loja',
               },
               {
-                etapa: 'Em análise técnica' as StatusPedido,
+                etapa: 'Entregue',
                 inicioEm: agora,
+                conclusaoEm: agora,
                 responsavelEmail: usuarioAtual.email,
                 responsavelNome: usuarioAtual.nome,
-              },
-            ]
-          : [
-              {
-                etapa: statusDestino,
-                inicioEm: agora,
-                responsavelEmail: usuarioAtual.email,
-                responsavelNome: usuarioAtual.nome,
+                observacao: `Retirada na loja em ${formatarDataCurta(dataRetirada)}`,
               },
             ];
+            acaoTexto = 'Venda pronta entrega finalizada (Retirada na loja)';
+          } else {
+            statusFinal = 'Em expedição';
+            etapasIniciais = [
+              {
+                etapa: 'Registrado',
+                inicioEm: agora,
+                conclusaoEm: agora,
+                responsavelEmail: usuarioAtual.email,
+                responsavelNome: usuarioAtual.nome,
+                observacao: 'Pronta entrega — Retirada agendada na loja',
+              },
+              {
+                etapa: 'Em expedição',
+                inicioEm: agora,
+                responsavelEmail: usuarioAtual.email,
+                responsavelNome: usuarioAtual.nome,
+                observacao: `Retirada agendada para ${formatarDataCurta(dataRetirada)}`,
+              },
+            ];
+            acaoTexto = `Pronta entrega registrada — Retirada agendada para ${formatarDataCurta(
+              dataRetirada
+            )}`;
+          }
+        } else {
+          // Pronta entrega com Entrega — pula produção e aprovação direto para aba de entregas
+          statusFinal = 'Em expedição';
+          etapasIniciais = [
+            {
+              etapa: 'Registrado',
+              inicioEm: agora,
+              conclusaoEm: agora,
+              responsavelEmail: usuarioAtual.email,
+              responsavelNome: usuarioAtual.nome,
+              observacao: 'Pronta entrega — Enviado direto para entrega',
+            },
+            {
+              etapa: 'Em expedição',
+              inicioEm: agora,
+              responsavelEmail: usuarioAtual.email,
+              responsavelNome: usuarioAtual.nome,
+              observacao: `Endereço: ${enderecoEntrega.trim()}`,
+            },
+          ];
+          acaoTexto = 'Pronta entrega registrada e enviada direto para Entrega';
+        }
+      } else {
+        // Fluxo normal (produção) — mantido idêntico
+        etapasIniciais =
+          statusDestino === 'Em análise técnica'
+            ? [
+                {
+                  etapa: 'Registrado',
+                  inicioEm: agora,
+                  conclusaoEm: agora,
+                  responsavelEmail: usuarioAtual.email,
+                  responsavelNome: usuarioAtual.nome,
+                },
+                {
+                  etapa: 'Em análise técnica',
+                  inicioEm: agora,
+                  responsavelEmail: usuarioAtual.email,
+                  responsavelNome: usuarioAtual.nome,
+                },
+              ]
+            : [
+                {
+                  etapa: statusDestino,
+                  inicioEm: agora,
+                  responsavelEmail: usuarioAtual.email,
+                  responsavelNome: usuarioAtual.nome,
+                },
+              ];
+
+        acaoTexto =
+          statusDestino === 'Em análise técnica'
+            ? 'Pedido registrado e enviado para análise técnica'
+            : 'Pedido registrado';
+      }
 
       const novoPedido: Pedido = {
         id: `temp-${Date.now()}`,
         numero,
         modoTeste,
+        prontaEntrega,
+        modalidadeProntaEntrega: prontaEntrega ? modalidadeProntaEntrega : undefined,
+        dataRetirada:
+          prontaEntrega && modalidadeProntaEntrega === 'retirada' ? dataRetirada : undefined,
         dataVenda,
         cliente: cliente.trim(),
         telefone: telefone.trim(),
@@ -176,29 +344,38 @@ export function NovoPedidoForm({
         valorTotalVendido: valorFinal,
         observacoesVenda: observacoesVenda.trim(),
         itens,
-        prazoSolicitado,
-        prazoValidado: '',
-        tipoEntrega,
-        montagem,
-        enderecoEntrega: enderecoEntrega.trim(),
+        prazoSolicitado: prontaEntrega
+          ? modalidadeProntaEntrega === 'retirada'
+            ? dataRetirada
+            : dataVenda
+          : prazoSolicitado,
+        prazoValidado: prontaEntrega
+          ? modalidadeProntaEntrega === 'retirada'
+            ? dataRetirada
+            : ''
+          : '',
+        tipoEntrega: prontaEntrega
+          ? modalidadeProntaEntrega === 'retirada'
+            ? 'Retirada na Loja'
+            : 'Entrega (Pronta Entrega)'
+          : tipoEntrega,
+        montagem: prontaEntrega ? 'Não se aplica' : montagem,
+        enderecoEntrega:
+          prontaEntrega && modalidadeProntaEntrega === 'retirada'
+            ? 'Retirada na loja'
+            : enderecoEntrega.trim(),
         observacoesEntrega: observacoesEntrega.trim(),
-        clienteAprovouEspecificacoes,
-        status: statusDestino,
+        clienteAprovouEspecificacoes: prontaEntrega ? true : clienteAprovouEspecificacoes,
+        status: statusFinal,
         etapas: etapasIniciais,
-        entregas: [],
+        entregas: entregasIniciais,
+        dataEntregaEfetiva: dataEntregaEfetivaInicial,
         quantidadeTotalSolicitada: quantidadeTotal,
-        quantidadeTotalEntregue: 0,
+        quantidadeTotalEntregue: qtdEntregueInicial,
         criadoPor: usuarioAtual.nome,
         criadoEm: agora,
         atualizadoEm: agora,
       };
-
-      const acaoTexto =
-        statusDestino === 'Rascunho'
-          ? 'Rascunho salvo'
-          : statusDestino === 'Em análise técnica'
-          ? 'Pedido registrado e enviado para análise técnica'
-          : 'Pedido registrado';
 
       await onSalvarPedido(novoPedido, acaoTexto);
     } finally {
@@ -215,20 +392,27 @@ export function NovoPedidoForm({
             Do atendimento à produção, sem perder os detalhes.
           </p>
         </div>
-        <span
-          className={`text-xs font-bold px-3 py-1 rounded-full ${
-            modoTeste ? 'bg-purple-100 text-purple-800' : 'bg-[#EFE9E1] text-[#4E342E]'
-          }`}
-        >
-          {modoTeste ? 'MODO TESTE' : 'REAL'}
-        </span>
+        <div className="flex items-center gap-2">
+          {prontaEntrega && (
+            <span className="inline-flex items-center gap-1 text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-800">
+              <PackageCheck className="w-3.5 h-3.5" /> PRONTA ENTREGA
+            </span>
+          )}
+          <span
+            className={`text-xs font-bold px-3 py-1 rounded-full ${
+              modoTeste ? 'bg-purple-100 text-purple-800' : 'bg-[#EFE9E1] text-[#4E342E]'
+            }`}
+          >
+            {modoTeste ? 'MODO TESTE' : 'REAL'}
+          </span>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {[
           { num: 1, label: '1. Venda' },
           { num: 2, label: '2. Produtos' },
-          { num: 3, label: '3. Entrega' },
+          { num: 3, label: prontaEntrega ? '3. Retirada / Entrega' : '3. Entrega' },
           { num: 4, label: '4. Revisão' },
         ].map((step) => (
           <button
@@ -714,6 +898,28 @@ export function NovoPedidoForm({
             </div>
           ))}
 
+          {/* Opção rápida de Pronta Entrega na Loja */}
+          <div className="bg-emerald-50/70 rounded-xl border border-emerald-200 p-4">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={prontaEntrega}
+                onChange={(e) => alternarProntaEntrega(e.target.checked)}
+                className="mt-1 rounded accent-emerald-700"
+              />
+              <div>
+                <div className="text-sm font-bold text-emerald-900 flex items-center gap-1.5">
+                  <PackageCheck className="w-4 h-4" />
+                  Este produto já está a pronta entrega na loja
+                </div>
+                <p className="text-xs text-emerald-800 mt-0.5">
+                  Pula aprovação técnica e produção — na próxima etapa você escolhe apenas Retirada
+                  na loja ou Entrega.
+                </p>
+              </div>
+            </label>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl border border-[#E5DDD5] p-4">
             <button
               type="button"
@@ -749,95 +955,230 @@ export function NovoPedidoForm({
 
       {etapa === 3 && (
         <div className="bg-white rounded-xl border border-[#E5DDD5] p-6 space-y-5">
-          <div>
-            <h2 className="text-lg font-bold text-[#3E2723]">3. Entrega e montagem</h2>
-            <p className="text-xs text-[#795548]">
-              O prazo validado para cálculo do OTIF é definido na aprovação técnica, não nesta etapa.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-[#5D4037] mb-1">
-                Prazo solicitado pelo cliente (não é promessa)
-              </label>
+          {/* Chave Pronta Entrega sempre visível nesta etapa */}
+          <div className="bg-emerald-50/70 rounded-xl border border-emerald-200 p-4">
+            <label className="flex items-start gap-3 cursor-pointer">
               <input
-                type="date"
-                value={prazoSolicitado}
-                onChange={(e) => setPrazoSolicitado(e.target.value)}
-                className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
+                type="checkbox"
+                checked={prontaEntrega}
+                onChange={(e) => alternarProntaEntrega(e.target.checked)}
+                className="mt-1 rounded accent-emerald-700"
               />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#5D4037] mb-1">
-                Tipo de entrega
-              </label>
-              <select
-                value={tipoEntrega}
-                onChange={(e) => setTipoEntrega(e.target.value)}
-                className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
-              >
-                <option value="">Selecione</option>
-                {ativos('formasEntrega').map((f) => (
-                  <option key={f.id} value={f.nome}>
-                    {f.nome}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#5D4037] mb-1">Montagem</label>
-              <select
-                value={montagem}
-                onChange={(e) => setMontagem(e.target.value)}
-                className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
-              >
-                <option value="">Selecione</option>
-                {ativos('tiposMontagem').map((m) => (
-                  <option key={m.id} value={m.nome}>
-                    {m.nome}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#5D4037] mb-1">
-                Endereço de entrega
-              </label>
-              <input
-                type="text"
-                value={enderecoEntrega}
-                onChange={(e) => setEnderecoEntrega(e.target.value)}
-                placeholder="Rua, número, bairro, cidade"
-                className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#5D4037] mb-1">
-              Observações gerais de entrega
+              <div>
+                <div className="text-sm font-bold text-emerald-900 flex items-center gap-1.5">
+                  <PackageCheck className="w-4 h-4" />
+                  Produto a pronta entrega na loja
+                </div>
+                <p className="text-xs text-emerald-800 mt-0.5">
+                  Marque se o produto já está disponível em estoque na loja. O pedido vai pular
+                  análise técnica, aprovação e produção.
+                </p>
+              </div>
             </label>
-            <textarea
-              rows={2}
-              value={observacoesEntrega}
-              onChange={(e) => setObservacoesEntrega(e.target.value)}
-              className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
-            />
           </div>
 
-          <label className="inline-flex items-center gap-2 text-sm text-[#5D4037] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={clienteAprovouEspecificacoes}
-              onChange={(e) => setClienteAprovouEspecificacoes(e.target.checked)}
-              className="rounded accent-[#4E342E]"
-            />
-            Cliente aprovou as especificações apresentadas
-          </label>
+          {prontaEntrega ? (
+            <div className="space-y-5">
+              <div>
+                <h2 className="text-lg font-bold text-[#3E2723]">3. Forma de retirada</h2>
+                <p className="text-xs text-[#795548]">
+                  Escolha como o cliente vai receber o produto a pronta entrega.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setModalidadeProntaEntrega('retirada')}
+                  className={`p-4 rounded-xl border text-left transition flex items-start gap-3 ${
+                    modalidadeProntaEntrega === 'retirada'
+                      ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700/20'
+                      : 'border-[#E5DDD5] bg-white hover:bg-[#FAF7F4]'
+                  }`}
+                >
+                  <Store
+                    className={`w-5 h-5 mt-0.5 ${
+                      modalidadeProntaEntrega === 'retirada'
+                        ? 'text-emerald-700'
+                        : 'text-[#8D6E63]'
+                    }`}
+                  />
+                  <div>
+                    <div className="text-sm font-bold text-[#3E2723]">Retirada na loja</div>
+                    <div className="text-xs text-[#6D4C41] mt-0.5">
+                      Informe a data da retirada. A venda é finalizada no dia da retirada.
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setModalidadeProntaEntrega('entrega')}
+                  className={`p-4 rounded-xl border text-left transition flex items-start gap-3 ${
+                    modalidadeProntaEntrega === 'entrega'
+                      ? 'border-emerald-700 bg-emerald-50 ring-1 ring-emerald-700/20'
+                      : 'border-[#E5DDD5] bg-white hover:bg-[#FAF7F4]'
+                  }`}
+                >
+                  <Truck
+                    className={`w-5 h-5 mt-0.5 ${
+                      modalidadeProntaEntrega === 'entrega'
+                        ? 'text-emerald-700'
+                        : 'text-[#8D6E63]'
+                    }`}
+                  />
+                  <div>
+                    <div className="text-sm font-bold text-[#3E2723]">Entrega</div>
+                    <div className="text-xs text-[#6D4C41] mt-0.5">
+                      Vai direto para a aba de Entregas e entra no Painel de Vendas após a
+                      confirmação.
+                    </div>
+                  </div>
+                </button>
+              </div>
+
+              {modalidadeProntaEntrega === 'retirada' ? (
+                <div className="max-w-sm space-y-2">
+                  <label className="block text-xs font-medium text-[#5D4037]">
+                    Data da retirada na loja *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={dataRetirada}
+                    onChange={(e) => setDataRetirada(e.target.value)}
+                    className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
+                  />
+                  <p className="text-xs text-[#795548]">
+                    {dataRetirada && dataRetirada <= hojeISO
+                      ? 'Como a retirada é hoje, a venda já será finalizada ao concluir o cadastro.'
+                      : 'A venda ficará agendada e será finalizada automaticamente no dia da retirada.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-medium text-[#5D4037] mb-1">
+                      Endereço de entrega *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={enderecoEntrega}
+                      onChange={(e) => setEnderecoEntrega(e.target.value)}
+                      placeholder="Rua, número, bairro, ponto de referência, cidade"
+                      className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#5D4037] mb-1">
+                      Observações da entrega (opcional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={observacoesEntrega}
+                      onChange={(e) => setObservacoesEntrega(e.target.value)}
+                      placeholder="Melhor horário, contato no local..."
+                      className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <div>
+                <h2 className="text-lg font-bold text-[#3E2723]">3. Entrega e montagem</h2>
+                <p className="text-xs text-[#795548]">
+                  O prazo validado para cálculo do OTIF é definido na aprovação técnica, não nesta
+                  etapa.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#5D4037] mb-1">
+                    Prazo solicitado pelo cliente (não é promessa)
+                  </label>
+                  <input
+                    type="date"
+                    value={prazoSolicitado}
+                    onChange={(e) => setPrazoSolicitado(e.target.value)}
+                    className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#5D4037] mb-1">
+                    Tipo de entrega
+                  </label>
+                  <select
+                    value={tipoEntrega}
+                    onChange={(e) => setTipoEntrega(e.target.value)}
+                    className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="">Selecione</option>
+                    {ativos('formasEntrega').map((f) => (
+                      <option key={f.id} value={f.nome}>
+                        {f.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#5D4037] mb-1">Montagem</label>
+                  <select
+                    value={montagem}
+                    onChange={(e) => setMontagem(e.target.value)}
+                    className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
+                  >
+                    <option value="">Selecione</option>
+                    {ativos('tiposMontagem').map((m) => (
+                      <option key={m.id} value={m.nome}>
+                        {m.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#5D4037] mb-1">
+                    Endereço de entrega
+                  </label>
+                  <input
+                    type="text"
+                    value={enderecoEntrega}
+                    onChange={(e) => setEnderecoEntrega(e.target.value)}
+                    placeholder="Rua, número, bairro, cidade"
+                    className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#5D4037] mb-1">
+                  Observações gerais de entrega
+                </label>
+                <textarea
+                  rows={2}
+                  value={observacoesEntrega}
+                  onChange={(e) => setObservacoesEntrega(e.target.value)}
+                  className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-sm text-[#5D4037] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={clienteAprovouEspecificacoes}
+                  onChange={(e) => setClienteAprovouEspecificacoes(e.target.checked)}
+                  className="rounded accent-[#4E342E]"
+                />
+                Cliente aprovou as especificações apresentadas
+              </label>
+            </>
+          )}
 
           <div className="flex gap-3 pt-2">
             <button
@@ -863,8 +1204,35 @@ export function NovoPedidoForm({
           <div>
             <h2 className="text-lg font-bold text-[#3E2723]">4. Revisão e envio</h2>
             <p className="text-xs text-[#795548]">
-              Confira os dados antes de registrar ou enviar diretamente para análise técnica.
+              {prontaEntrega
+                ? 'Pedido a pronta entrega: pula análise técnica, aprovação e produção.'
+                : 'Confira os dados antes de registrar ou enviar diretamente para análise técnica.'}
             </p>
+          </div>
+
+          <div className="bg-emerald-50/70 rounded-xl border border-emerald-200 p-3.5 flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2.5 text-sm font-semibold text-emerald-900 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={prontaEntrega}
+                onChange={(e) => {
+                  const marcado = e.target.checked;
+                  alternarProntaEntrega(marcado);
+                  if (marcado) setEtapa(3);
+                }}
+                className="rounded accent-emerald-700"
+              />
+              Produto a pronta entrega na loja
+            </label>
+            {prontaEntrega && (
+              <button
+                type="button"
+                onClick={() => setEtapa(3)}
+                className="text-xs font-semibold text-emerald-800 hover:underline"
+              >
+                Alterar retirada / endereço
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm bg-[#FAF7F4] p-4 rounded-xl border border-[#EFE9E1]">
@@ -884,16 +1252,45 @@ export function NovoPedidoForm({
                 {formatarMoeda(valorTotalVendido > 0 ? valorTotalVendido : somaItens)}
               </span>
             </div>
-            <div>
-              <span className="text-xs text-[#8D6E63] block">Prazo solicitado</span>
-              <span className="font-medium">{formatarDataCurta(prazoSolicitado)}</span>
-            </div>
-            <div>
-              <span className="text-xs text-[#8D6E63] block">Entrega / Montagem</span>
-              <span className="font-medium">
-                {tipoEntrega || '—'} • {montagem || '—'}
-              </span>
-            </div>
+
+            {prontaEntrega ? (
+              <>
+                <div>
+                  <span className="text-xs text-[#8D6E63] block">Modalidade</span>
+                  <span className="font-semibold text-emerald-800">
+                    {modalidadeProntaEntrega === 'retirada'
+                      ? 'Pronta entrega — Retirada na loja'
+                      : 'Pronta entrega — Entrega'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-xs text-[#8D6E63] block">
+                    {modalidadeProntaEntrega === 'retirada'
+                      ? 'Data da retirada'
+                      : 'Endereço de entrega'}
+                  </span>
+                  <span className="font-medium">
+                    {modalidadeProntaEntrega === 'retirada'
+                      ? formatarDataCurta(dataRetirada)
+                      : enderecoEntrega || 'Não informado'}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <span className="text-xs text-[#8D6E63] block">Prazo solicitado</span>
+                  <span className="font-medium">{formatarDataCurta(prazoSolicitado)}</span>
+                </div>
+                <div>
+                  <span className="text-xs text-[#8D6E63] block">Entrega / Montagem</span>
+                  <span className="font-medium">
+                    {tipoEntrega || '—'} • {montagem || '—'}
+                  </span>
+                </div>
+              </>
+            )}
+
             <div>
               <span className="text-xs text-[#8D6E63] block">Total de itens</span>
               <span className="font-medium">
@@ -925,22 +1322,50 @@ export function NovoPedidoForm({
             >
               <Save className="w-4 h-4" /> Salvar rascunho
             </button>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => finalizar('Registrado')}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#4E342E] hover:bg-[#3E2723] text-white text-sm font-medium"
-            >
-              <CheckCircle className="w-4 h-4" /> Registrar pedido
-            </button>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => finalizar('Em análise técnica')}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium"
-            >
-              <Send className="w-4 h-4" /> Enviar para análise técnica
-            </button>
+
+            {prontaEntrega ? (
+              modalidadeProntaEntrega === 'retirada' ? (
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={() => finalizar('Entregue')}
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium"
+                >
+                  <Store className="w-4 h-4" />
+                  {dataRetirada && dataRetirada <= hojeISO
+                    ? 'Finalizar venda (Retirada na loja)'
+                    : 'Confirmar retirada agendada'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={() => finalizar('Em expedição')}
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium"
+                >
+                  <Truck className="w-4 h-4" /> Enviar direto para Entregas
+                </button>
+              )
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={() => finalizar('Registrado')}
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#4E342E] hover:bg-[#3E2723] text-white text-sm font-medium"
+                >
+                  <CheckCircle className="w-4 h-4" /> Registrar pedido
+                </button>
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={() => finalizar('Em análise técnica')}
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium"
+                >
+                  <Send className="w-4 h-4" /> Enviar para análise técnica
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
