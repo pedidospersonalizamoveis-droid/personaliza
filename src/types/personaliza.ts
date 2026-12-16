@@ -26,6 +26,7 @@ export interface PermissoesUsuario {
   entregas: boolean;
   painelVendas: boolean;
   relatorios: boolean;
+  clientes?: boolean;
   cadastros: boolean;
   indicadores: boolean;
   gerenciarUsuarios: boolean;
