@@ -143,6 +143,8 @@ export interface ItemCadastro {
   ativo: boolean;
   telefone?: string;
   email?: string;
+  cpfCnpj?: string;
+  endereco?: string;
   observacao?: string;
 }
 
