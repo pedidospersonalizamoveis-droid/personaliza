@@ -119,6 +119,21 @@ export function NovoPedidoForm({
     [itens]
   );
 
+  function handleSelecionarOuDigitarCliente(valorDigitado: string) {
+    setCliente(valorDigitado);
+    const cadastrado = ativos('clientes').find(
+      (c) => c.nome.trim().toLowerCase() === valorDigitado.trim().toLowerCase()
+    );
+    if (cadastrado) {
+      if (cadastrado.telefone && !telefone.trim()) {
+        setTelefone(cadastrado.telefone);
+      }
+      if (cadastrado.endereco && !enderecoEntrega.trim()) {
+        setEnderecoEntrega(cadastrado.endereco);
+      }
+    }
+  }
+
   function alternarProntaEntrega(marcado: boolean) {
     setProntaEntrega(marcado);
     setErroValidacao(null);
@@ -273,7 +288,6 @@ export function NovoPedidoForm({
             )}`;
           }
         } else {
-          // Pronta entrega com Entrega — pula produção e aprovação direto para aba de entregas
           statusFinal = 'Em expedição';
           etapasIniciais = [
             {
@@ -295,7 +309,6 @@ export function NovoPedidoForm({
           acaoTexto = 'Pronta entrega registrada e enviada direto para Entrega';
         }
       } else {
-        // Fluxo normal (produção) — mantido idêntico
         etapasIniciais =
           statusDestino === 'Em análise técnica'
             ? [
@@ -476,8 +489,8 @@ export function NovoPedidoForm({
                 type="text"
                 list="lista-clientes-cadastrados"
                 value={cliente}
-                onChange={(e) => setCliente(e.target.value)}
-                placeholder="Nome do cliente"
+                onChange={(e) => handleSelecionarOuDigitarCliente(e.target.value)}
+                placeholder="Selecione ou digite o nome do cliente"
                 className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
               />
               <datalist id="lista-clientes-cadastrados">
