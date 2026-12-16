@@ -3,7 +3,7 @@ import {
   LayoutDashboard,
   ClipboardList,
   PlusCircle,
-  Users,
+  UserPlus,
   BarChart3,
   TrendingUp,
   FolderKanban,
@@ -21,6 +21,7 @@ import {
   NotificacaoSistema,
   Pedido,
   PerfilUsuario,
+  PermissoesUsuario,
   StatusPedido,
   UsuarioSistema,
 } from './types/personaliza';
@@ -85,7 +86,7 @@ function obterDataLocalISO() {
 
 function garantirPermissoes(usuario: UsuarioSistema): UsuarioSistema {
   const perfil = String(usuario.perfil || '').trim().toUpperCase();
-  const padrao =
+  const padraoBase =
     perfil === 'ADMIN'
       ? PERMISSOES_ADMIN
       : perfil === 'OPERACIONAL'
@@ -93,6 +94,14 @@ function garantirPermissoes(usuario: UsuarioSistema): UsuarioSistema {
       : perfil === 'ANALISE_TECNICA'
       ? PERMISSOES_ANALISE
       : PERMISSOES_COMERCIAL;
+
+  const padrao: PermissoesUsuario = {
+    ...padraoBase,
+    clientes:
+      typeof padraoBase.clientes === 'boolean'
+        ? padraoBase.clientes
+        : Boolean(padraoBase.cadastros || padraoBase.cadastrarPedido),
+  };
 
   if (usuario.permissoes && typeof usuario.permissoes.pedidos === 'boolean') {
     return {
@@ -126,12 +135,13 @@ export default function App() {
   const [historico, setHistorico] = useState<HistoricoMovimentacao[]>([]);
   const [cadastros, setCadastros] =
     useState<Record<CategoriaCadastro, ItemCadastro[]>>(CADASTROS_INICIAIS);
-  const [usuarios, setUsuarios] = useState<UsuarioSistema[]>(SLOTS_INICIAIS_USUARIOS);
+  const [usuarios, setUsuarios] = useState<UsuarioSistema[]>(() =>
+    SLOTS_INICIAIS_USUARIOS.map(garantirPermissoes)
+  );
   const [notificacoes, setNotificacoes] = useState<NotificacaoSistema[]>([]);
 
   const autoFinalizadosRef = useRef<Set<string>>(new Set());
 
-  // Sincronização em tempo real com Firebase quando conectado em produção
   useEffect(() => {
     if (!usuarioAtual || modoDemo || !isFirebaseConfigured) return;
 
@@ -150,7 +160,9 @@ export default function App() {
                 (slot.email && u.email === slot.email.toLowerCase()) ||
                 (slot.perfil === 'ADMIN' && u.perfil === 'ADMIN')
             );
-            return encontrado ? { ...slot, ...encontrado, id: slot.id } : slot;
+            return garantirPermissoes(
+              encontrado ? { ...slot, ...encontrado, id: slot.id } : slot
+            );
           });
 
           normalizados.forEach((u) => {
@@ -160,9 +172,13 @@ export default function App() {
             if (!jaExiste) {
               const idxVazio = mesclados.findIndex((m) => !m.email);
               if (idxVazio !== -1) {
-                mesclados[idxVazio] = { ...mesclados[idxVazio], ...u, id: mesclados[idxVazio].id };
+                mesclados[idxVazio] = garantirPermissoes({
+                  ...mesclados[idxVazio],
+                  ...u,
+                  id: mesclados[idxVazio].id,
+                });
               } else {
-                mesclados.push(u);
+                mesclados.push(garantirPermissoes(u));
               }
             }
           });
@@ -179,7 +195,6 @@ export default function App() {
     };
   }, [usuarioAtual, modoDemo]);
 
-  // Finalização automática de Retirada na Loja (Pronta Entrega) quando chega o dia agendado
   useEffect(() => {
     if (!usuarioAtual) return;
     const podeAtualizar =
@@ -280,7 +295,10 @@ export default function App() {
       email: `demo-${perfil.toLowerCase()}`,
       perfil,
       ativo: true,
-      permissoes: { ...perms },
+      permissoes: {
+        ...perms,
+        clientes: Boolean(perms.cadastros || perms.cadastrarPedido),
+      },
     });
     setTela('pedidos');
   }
@@ -448,7 +466,10 @@ export default function App() {
     );
   }
 
-  const perms = usuarioAtual.permissoes || PERMISSOES_ADMIN;
+  const perms: PermissoesUsuario = usuarioAtual.permissoes || {
+    ...PERMISSOES_ADMIN,
+    clientes: true,
+  };
   const pedidoSelecionado = pedidos.find((p) => p.id === pedidoSelecionadoId) || null;
   const notifsVisiveis = notificacoes.filter(
     (n) => perms[n.permissaoAlvo] || perms.gerenciarUsuarios
@@ -464,7 +485,12 @@ export default function App() {
     },
     { id: 'pedidos', label: 'Pedidos', icon: <ClipboardList className="w-4 h-4" />, visivel: perms.pedidos },
     { id: 'novo-pedido', label: 'Novo pedido', icon: <PlusCircle className="w-4 h-4" />, visivel: perms.cadastrarPedido },
-    { id: 'clientes', label: 'Clientes', icon: <Users className="w-4 h-4" />, visivel: perms.cadastros },
+    {
+      id: 'clientes',
+      label: 'Cadastrar novo cliente',
+      icon: <UserPlus className="w-4 h-4" />,
+      visivel: Boolean(perms.clientes),
+    },
     { id: 'operacional', label: 'Painel Operacional', icon: <BarChart3 className="w-4 h-4" />, visivel: perms.indicadores },
     { id: 'vendas', label: 'Painel de Vendas', icon: <TrendingUp className="w-4 h-4" />, visivel: perms.painelVendas },
     { id: 'cadastros', label: 'Cadastros', icon: <FolderKanban className="w-4 h-4" />, visivel: perms.cadastros },
@@ -619,14 +645,14 @@ export default function App() {
               totalPedidosExistentes={pedidos.length}
               onSalvarPedido={handleSalvarPedido}
               onCancelar={() => setTela('pedidos')}
+              onIrParaCadastrarCliente={perms.clientes ? () => setTela('clientes') : undefined}
             />
           )}
 
-          {tela === 'clientes' && perms.cadastros && (
+          {tela === 'clientes' && Boolean(perms.clientes) && (
             <ClientesPanel
               clientes={cadastros.clientes || []}
-              pedidos={pedidos}
-              podeEditar={perms.cadastros}
+              podeEditar={Boolean(perms.clientes)}
               onSalvarClientes={(itens) => handleAtualizarCadastro('clientes', itens)}
             />
           )}
