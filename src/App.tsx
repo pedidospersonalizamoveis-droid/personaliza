@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   ClipboardList,
   PlusCircle,
+  Users,
   BarChart3,
   TrendingUp,
   FolderKanban,
@@ -54,6 +55,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { Dashboard } from './components/Dashboard';
 import { AbaPedidos, PedidosList } from './components/PedidosList';
 import { NovoPedidoForm } from './components/NovoPedidoForm';
+import { ClientesPanel } from './components/ClientesPanel';
 import { PedidoDetalhes } from './components/PedidoDetalhes';
 import { CadastrosPanel } from './components/CadastrosPanel';
 import { GerenciarAcessos } from './components/GerenciarAcessos';
@@ -65,6 +67,7 @@ type TelaAtiva =
   | 'dashboard'
   | 'pedidos'
   | 'novo-pedido'
+  | 'clientes'
   | 'detalhes'
   | 'operacional'
   | 'vendas'
@@ -461,6 +464,7 @@ export default function App() {
     },
     { id: 'pedidos', label: 'Pedidos', icon: <ClipboardList className="w-4 h-4" />, visivel: perms.pedidos },
     { id: 'novo-pedido', label: 'Novo pedido', icon: <PlusCircle className="w-4 h-4" />, visivel: perms.cadastrarPedido },
+    { id: 'clientes', label: 'Clientes', icon: <Users className="w-4 h-4" />, visivel: perms.cadastros },
     { id: 'operacional', label: 'Painel Operacional', icon: <BarChart3 className="w-4 h-4" />, visivel: perms.indicadores },
     { id: 'vendas', label: 'Painel de Vendas', icon: <TrendingUp className="w-4 h-4" />, visivel: perms.painelVendas },
     { id: 'cadastros', label: 'Cadastros', icon: <FolderKanban className="w-4 h-4" />, visivel: perms.cadastros },
@@ -615,6 +619,15 @@ export default function App() {
               totalPedidosExistentes={pedidos.length}
               onSalvarPedido={handleSalvarPedido}
               onCancelar={() => setTela('pedidos')}
+            />
+          )}
+
+          {tela === 'clientes' && perms.cadastros && (
+            <ClientesPanel
+              clientes={cadastros.clientes || []}
+              pedidos={pedidos}
+              podeEditar={perms.cadastros}
+              onSalvarClientes={(itens) => handleAtualizarCadastro('clientes', itens)}
             />
           )}
 
