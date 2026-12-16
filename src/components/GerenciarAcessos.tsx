@@ -21,6 +21,7 @@ const LISTA_PERMISSOES: { key: keyof PermissoesUsuario; label: string }[] = [
   { key: 'painelVendas', label: 'Painel de Vendas' },
   { key: 'indicadores', label: 'Painel Operacional / OTIF' },
   { key: 'relatorios', label: 'Relatórios' },
+  { key: 'clientes', label: 'Aba Clientes' },
   { key: 'cadastros', label: 'Cadastros' },
   { key: 'gerenciarUsuarios', label: 'Gerenciar Acessos' },
 ];
