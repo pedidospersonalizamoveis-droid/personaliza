@@ -13,6 +13,7 @@ import {
   LogOut,
   Menu,
   X,
+  Pencil,
 } from 'lucide-react';
 import {
   CategoriaCadastro,
@@ -133,6 +134,7 @@ export default function App() {
 
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [pedidoSelecionadoId, setPedidoSelecionadoId] = useState<string | null>(null);
+  const [pedidoEmEdicao, setPedidoEmEdicao] = useState<Pedido | null>(null);
   const [historico, setHistorico] = useState<HistoricoMovimentacao[]>([]);
   const [cadastros, setCadastros] =
     useState<Record<CategoriaCadastro, ItemCadastro[]>>(CADASTROS_INICIAIS);
@@ -210,7 +212,16 @@ export default function App() {
     if (tela === 'clientes' && usuarioAtual && !usuarioAtual.permissoes?.clientes) {
       setTela('pedidos');
     }
-  }, [tela, usuarioAtual]);
+    if (
+      tela === 'novo-pedido' &&
+      pedidoEmEdicao &&
+      usuarioAtual &&
+      !usuarioAtual.permissoes?.editarPedido
+    ) {
+      setPedidoEmEdicao(null);
+      setTela('pedidos');
+    }
+  }, [tela, pedidoEmEdicao, usuarioAtual]);
 
   useEffect(() => {
     if (!usuarioAtual) return;
@@ -324,10 +335,16 @@ export default function App() {
     if (!modoDemo) await encerrarSessaoFirebase();
     setUsuarioAtual(null);
     setPedidoSelecionadoId(null);
+    setPedidoEmEdicao(null);
   }
 
   async function handleSalvarPedido(novoPedido: Pedido, acaoDescricao: string) {
     if (!usuarioAtual) return;
+    const pedidoAnterior = pedidos.find((p) => p.id === novoPedido.id);
+    const ehEdicao = Boolean(pedidoAnterior && !novoPedido.id.startsWith('temp-'));
+    const etapaAnterior: StatusPedido | 'Novo' =
+      ehEdicao && pedidoAnterior ? pedidoAnterior.status : 'Novo';
+    const dataMov = ehEdicao ? novoPedido.atualizadoEm : novoPedido.criadoEm;
     let idFinal = novoPedido.id;
 
     if (!modoDemo && isFirebaseConfigured) {
@@ -336,32 +353,40 @@ export default function App() {
         pedidoId: idFinal,
         numeroPedido: novoPedido.numero,
         acao: acaoDescricao,
-        etapaAnterior: 'Novo',
+        etapaAnterior,
         novaEtapa: novoPedido.status,
         usuarioNome: usuarioAtual.nome,
         usuarioEmail: usuarioAtual.email,
-        dataHora: novoPedido.criadoEm,
+        dataHora: dataMov,
       });
     } else {
       const salvo = { ...novoPedido, id: idFinal };
-      setPedidos((prev) => [salvo, ...prev]);
+      setPedidos((prev) =>
+        ehEdicao ? prev.map((p) => (p.id === idFinal ? salvo : p)) : [salvo, ...prev]
+      );
       setHistorico((prev) => [
         {
           id: `hist-${Date.now()}`,
           pedidoId: idFinal,
           numeroPedido: novoPedido.numero,
           acao: acaoDescricao,
-          etapaAnterior: 'Novo',
+          etapaAnterior,
           novaEtapa: novoPedido.status,
           usuarioNome: usuarioAtual.nome,
           usuarioEmail: usuarioAtual.email,
-          dataHora: novoPedido.criadoEm,
+          dataHora: dataMov,
         },
         ...prev,
       ]);
     }
 
-    if (novoPedido.prontaEntrega && novoPedido.modalidadeProntaEntrega === 'entrega') {
+    setPedidoEmEdicao(null);
+
+    if (
+      !ehEdicao &&
+      novoPedido.prontaEntrega &&
+      novoPedido.modalidadeProntaEntrega === 'entrega'
+    ) {
       setAbaPedidosInicial('entregas');
       setTela('pedidos');
       return;
@@ -543,25 +568,30 @@ export default function App() {
         <nav className="flex-1 p-3 space-y-1">
           {itensMenu
             .filter((m) => m.visivel)
-            .map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  if (m.id === 'pedidos') setAbaPedidosInicial('todos');
-                  setTela(m.id);
-                  setMenuAberto(false);
-                }}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
-                  tela === m.id
-                    ? 'bg-white text-[#3E2723]'
-                    : 'text-[#EFE9E1] hover:bg-white/10'
-                }`}
-              >
-                {m.icon}
-                {m.label}
-              </button>
-            ))}
+            .map((m) => {
+              const ativo =
+                tela === m.id && !(m.id === 'novo-pedido' && Boolean(pedidoEmEdicao));
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => {
+                    if (m.id === 'pedidos') setAbaPedidosInicial('todos');
+                    setPedidoEmEdicao(null);
+                    setTela(m.id);
+                    setMenuAberto(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
+                    ativo
+                      ? 'bg-white text-[#3E2723]'
+                      : 'text-[#EFE9E1] hover:bg-white/10'
+                  }`}
+                >
+                  {m.icon}
+                  {m.label}
+                </button>
+              );
+            })}
         </nav>
 
         <div className="p-4 border-t border-white/10 space-y-3 text-xs">
@@ -648,7 +678,10 @@ export default function App() {
               pedidos={pedidos}
               podeCadastrar={perms.cadastrarPedido}
               abaInicial={abaPedidosInicial}
-              onNovoPedido={() => setTela('novo-pedido')}
+              onNovoPedido={() => {
+                setPedidoEmEdicao(null);
+                setTela('novo-pedido');
+              }}
               onSelecionarPedido={(p) => {
                 setPedidoSelecionadoId(p.id);
                 setTela('detalhes');
@@ -656,16 +689,23 @@ export default function App() {
             />
           )}
 
-          {tela === 'novo-pedido' && perms.cadastrarPedido && (
-            <NovoPedidoForm
-              cadastros={cadastros}
-              usuarioAtual={usuarioAtual}
-              totalPedidosExistentes={pedidos.length}
-              onSalvarPedido={handleSalvarPedido}
-              onCancelar={() => setTela('pedidos')}
-              onIrParaCadastrarCliente={perms.clientes ? () => setTela('clientes') : undefined}
-            />
-          )}
+          {tela === 'novo-pedido' &&
+            (pedidoEmEdicao ? perms.editarPedido : perms.cadastrarPedido) && (
+              <NovoPedidoForm
+                key={pedidoEmEdicao ? pedidoEmEdicao.id : 'novo-pedido'}
+                cadastros={cadastros}
+                usuarioAtual={usuarioAtual}
+                totalPedidosExistentes={pedidos.length}
+                pedidoInicial={pedidoEmEdicao}
+                onSalvarPedido={handleSalvarPedido}
+                onCancelar={() => {
+                  const estavaEditando = Boolean(pedidoEmEdicao);
+                  setPedidoEmEdicao(null);
+                  setTela(estavaEditando ? 'detalhes' : 'pedidos');
+                }}
+                onIrParaCadastrarCliente={perms.clientes ? () => setTela('clientes') : undefined}
+              />
+            )}
 
           {tela === 'clientes' && Boolean(perms.clientes) && (
             <ClientesPanel
@@ -676,13 +716,31 @@ export default function App() {
           )}
 
           {tela === 'detalhes' && pedidoSelecionado && (
-            <PedidoDetalhes
-              pedido={pedidoSelecionado}
-              historico={historico}
-              usuarioAtual={usuarioAtual}
-              onVoltar={() => setTela('pedidos')}
-              onAvancarEtapa={handleAvancarEtapa}
-            />
+            <div className="space-y-4">
+              {perms.editarPedido && (
+                <div className="no-print max-w-5xl flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPedidoEmEdicao(pedidoSelecionado);
+                      setTela('novo-pedido');
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#4E342E] hover:bg-[#3E2723] text-white text-sm font-medium shadow-sm transition"
+                  >
+                    <Pencil className="w-4 h-4" />
+                    Editar pedido
+                  </button>
+                </div>
+              )}
+
+              <PedidoDetalhes
+                pedido={pedidoSelecionado}
+                historico={historico}
+                usuarioAtual={usuarioAtual}
+                onVoltar={() => setTela('pedidos')}
+                onAvancarEtapa={handleAvancarEtapa}
+              />
+            </div>
           )}
 
           {tela === 'operacional' && perms.indicadores && (
