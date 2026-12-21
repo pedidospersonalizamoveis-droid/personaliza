@@ -28,6 +28,7 @@ interface NovoPedidoFormProps {
   cadastros: Record<CategoriaCadastro, ItemCadastro[]>;
   usuarioAtual: UsuarioSistema;
   totalPedidosExistentes: number;
+  pedidoInicial?: Pedido | null;
   onSalvarPedido: (pedido: Pedido, acaoDescricao: string) => Promise<void>;
   onCancelar: () => void;
   onIrParaCadastrarCliente?: () => void;
@@ -70,39 +71,60 @@ export function NovoPedidoForm({
   cadastros,
   usuarioAtual,
   totalPedidosExistentes,
+  pedidoInicial = null,
   onSalvarPedido,
   onCancelar,
   onIrParaCadastrarCliente,
 }: NovoPedidoFormProps) {
+  const estaEditando = Boolean(pedidoInicial);
+  const ehRascunhoEmEdicao = pedidoInicial?.status === 'Rascunho';
+
   const [etapa, setEtapa] = useState<1 | 2 | 3 | 4>(1);
   const [salvando, setSalvando] = useState(false);
   const [erroValidacao, setErroValidacao] = useState<string | null>(null);
 
-  const [dataVenda, setDataVenda] = useState(obterDataLocalISO());
-  const [cliente, setCliente] = useState('');
-  const [telefone, setTelefone] = useState('');
-  const [vendedor, setVendedor] = useState('');
-  const [canalVenda, setCanalVenda] = useState('');
-  const [valorTotalVendido, setValorTotalVendido] = useState<number>(0);
-  const [observacoesVenda, setObservacoesVenda] = useState('');
-  const [modoTeste, setModoTeste] = useState(false);
+  const [dataVenda, setDataVenda] = useState(pedidoInicial?.dataVenda || obterDataLocalISO());
+  const [cliente, setCliente] = useState(pedidoInicial?.cliente || '');
+  const [telefone, setTelefone] = useState(pedidoInicial?.telefone || '');
+  const [vendedor, setVendedor] = useState(pedidoInicial?.vendedor || '');
+  const [canalVenda, setCanalVenda] = useState(pedidoInicial?.canalVenda || '');
+  const [valorTotalVendido, setValorTotalVendido] = useState<number>(
+    pedidoInicial?.valorTotalVendido || 0
+  );
+  const [observacoesVenda, setObservacoesVenda] = useState(
+    pedidoInicial?.observacoesVenda || ''
+  );
+  const [modoTeste, setModoTeste] = useState(Boolean(pedidoInicial?.modoTeste));
 
-  const [itens, setItens] = useState<ItemPedido[]>([criarItemVazio()]);
+  const [itens, setItens] = useState<ItemPedido[]>(() =>
+    pedidoInicial?.itens && pedidoInicial.itens.length > 0
+      ? pedidoInicial.itens.map((it) => ({
+          ...it,
+          anexos: [...(it.anexos || [])],
+        }))
+      : [criarItemVazio()]
+  );
 
   // Fluxo Pronta Entrega na Loja
-  const [prontaEntrega, setProntaEntrega] = useState(false);
+  const [prontaEntrega, setProntaEntrega] = useState(Boolean(pedidoInicial?.prontaEntrega));
   const [modalidadeProntaEntrega, setModalidadeProntaEntrega] = useState<'retirada' | 'entrega'>(
-    'retirada'
+    pedidoInicial?.modalidadeProntaEntrega || 'retirada'
   );
-  const [dataRetirada, setDataRetirada] = useState(obterDataLocalISO());
+  const [dataRetirada, setDataRetirada] = useState(
+    pedidoInicial?.dataRetirada || obterDataLocalISO()
+  );
 
   // Fluxo normal (produção)
-  const [prazoSolicitado, setPrazoSolicitado] = useState('');
-  const [tipoEntrega, setTipoEntrega] = useState('');
-  const [montagem, setMontagem] = useState('');
-  const [enderecoEntrega, setEnderecoEntrega] = useState('');
-  const [observacoesEntrega, setObservacoesEntrega] = useState('');
-  const [clienteAprovouEspecificacoes, setClienteAprovouEspecificacoes] = useState(false);
+  const [prazoSolicitado, setPrazoSolicitado] = useState(pedidoInicial?.prazoSolicitado || '');
+  const [tipoEntrega, setTipoEntrega] = useState(pedidoInicial?.tipoEntrega || '');
+  const [montagem, setMontagem] = useState(pedidoInicial?.montagem || '');
+  const [enderecoEntrega, setEnderecoEntrega] = useState(pedidoInicial?.enderecoEntrega || '');
+  const [observacoesEntrega, setObservacoesEntrega] = useState(
+    pedidoInicial?.observacoesEntrega || ''
+  );
+  const [clienteAprovouEspecificacoes, setClienteAprovouEspecificacoes] = useState(
+    Boolean(pedidoInicial?.clienteAprovouEspecificacoes)
+  );
 
   const hojeISO = obterDataLocalISO();
 
@@ -116,6 +138,16 @@ export function NovoPedidoForm({
         .slice()
         .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
     [cadastros.clientes]
+  );
+
+  const clienteAtualForaDaLista = Boolean(
+    cliente && !clientesAtivosOrdenados.some((c) => c.nome === cliente)
+  );
+  const vendedorAtualForaDaLista = Boolean(
+    vendedor && !ativos('vendedores').some((v) => v.nome === vendedor)
+  );
+  const canalAtualForaDaLista = Boolean(
+    canalVenda && !ativos('canaisVenda').some((c) => c.nome === canalVenda)
   );
 
   const somaItens = useMemo(() => {
@@ -169,7 +201,10 @@ export function NovoPedidoForm({
     const novosAnexos: AnexoProduto[] = [];
     for (const file of selecionados) {
       if (file.size > 5 * 1024 * 1024) continue;
-      const anexo = await enviarAnexoProduto(`rascunho-${Date.now()}`, file);
+      const anexo = await enviarAnexoProduto(
+        pedidoInicial?.id || `rascunho-${Date.now()}`,
+        file
+      );
       novosAnexos.push(anexo);
     }
     setItens((prev) =>
@@ -181,34 +216,91 @@ export function NovoPedidoForm({
     );
   }
 
-  async function finalizar(statusDestino: StatusPedido) {
-    setErroValidacao(null);
+  function validarFormulario(ignorarObrigatorios: boolean): boolean {
+    if (ignorarObrigatorios) return true;
 
-    if (statusDestino !== 'Rascunho') {
-      if (!cliente.trim() || !vendedor || !canalVenda) {
-        setErroValidacao('Selecione Cliente, Vendedor e Canal da venda na Etapa 1 antes de registrar.');
-        setEtapa(1);
-        return;
-      }
-      if (itens.length === 0 || itens.some((it) => !it.produto)) {
-        setErroValidacao('Selecione o produto em todos os itens da Etapa 2.');
-        setEtapa(2);
-        return;
-      }
+    if (!cliente.trim() || !vendedor || !canalVenda) {
+      setErroValidacao('Selecione Cliente, Vendedor e Canal da venda na Etapa 1 antes de salvar.');
+      setEtapa(1);
+      return false;
+    }
+    if (itens.length === 0 || itens.some((it) => !it.produto)) {
+      setErroValidacao('Selecione o produto em todos os itens da Etapa 2.');
+      setEtapa(2);
+      return false;
+    }
 
-      if (prontaEntrega) {
-        if (modalidadeProntaEntrega === 'retirada' && !dataRetirada) {
-          setErroValidacao('Informe a data da retirada na loja na Etapa 3.');
-          setEtapa(3);
-          return;
-        }
-        if (modalidadeProntaEntrega === 'entrega' && !enderecoEntrega.trim()) {
-          setErroValidacao('Informe o endereço de entrega do cliente na Etapa 3.');
-          setEtapa(3);
-          return;
-        }
+    if (prontaEntrega) {
+      if (modalidadeProntaEntrega === 'retirada' && !dataRetirada) {
+        setErroValidacao('Informe a data da retirada na loja na Etapa 3.');
+        setEtapa(3);
+        return false;
+      }
+      if (modalidadeProntaEntrega === 'entrega' && !enderecoEntrega.trim()) {
+        setErroValidacao('Informe o endereço de entrega do cliente na Etapa 3.');
+        setEtapa(3);
+        return false;
       }
     }
+
+    return true;
+  }
+
+  async function salvarEdicao() {
+    if (!pedidoInicial) return;
+    setErroValidacao(null);
+    if (!validarFormulario(ehRascunhoEmEdicao)) return;
+
+    setSalvando(true);
+    try {
+      const agora = new Date().toISOString();
+      const valorFinal = valorTotalVendido > 0 ? valorTotalVendido : somaItens;
+
+      const pedidoAtualizado: Pedido = {
+        ...pedidoInicial,
+        modoTeste,
+        prontaEntrega,
+        modalidadeProntaEntrega: prontaEntrega ? modalidadeProntaEntrega : undefined,
+        dataRetirada:
+          prontaEntrega && modalidadeProntaEntrega === 'retirada' ? dataRetirada : undefined,
+        dataVenda,
+        cliente: cliente.trim(),
+        telefone: telefone.trim(),
+        vendedor,
+        canalVenda,
+        valorTotalVendido: valorFinal,
+        observacoesVenda: observacoesVenda.trim(),
+        itens,
+        prazoSolicitado: prontaEntrega
+          ? modalidadeProntaEntrega === 'retirada'
+            ? dataRetirada
+            : dataVenda
+          : prazoSolicitado,
+        tipoEntrega: prontaEntrega
+          ? modalidadeProntaEntrega === 'retirada'
+            ? 'Retirada na Loja'
+            : 'Entrega (Pronta Entrega)'
+          : tipoEntrega,
+        montagem: prontaEntrega ? 'Não se aplica' : montagem,
+        enderecoEntrega:
+          prontaEntrega && modalidadeProntaEntrega === 'retirada'
+            ? 'Retirada na loja'
+            : enderecoEntrega.trim(),
+        observacoesEntrega: observacoesEntrega.trim(),
+        clienteAprovouEspecificacoes: prontaEntrega ? true : clienteAprovouEspecificacoes,
+        quantidadeTotalSolicitada: quantidadeTotal,
+        atualizadoEm: agora,
+      };
+
+      await onSalvarPedido(pedidoAtualizado, 'Dados do pedido editados');
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function finalizar(statusDestino: StatusPedido) {
+    setErroValidacao(null);
+    if (!validarFormulario(statusDestino === 'Rascunho')) return;
 
     setSalvando(true);
     try {
@@ -216,7 +308,7 @@ export function NovoPedidoForm({
       const ano = new Date().getFullYear();
       const seq = String(totalPedidosExistentes + 1).padStart(3, '0');
       const prefixo = modoTeste ? 'TESTE' : 'PED';
-      const numero = `${prefixo}-${ano}-${seq}`;
+      const numero = pedidoInicial?.numero || `${prefixo}-${ano}-${seq}`;
       const valorFinal = valorTotalVendido > 0 ? valorTotalVendido : somaItens;
 
       let statusFinal: StatusPedido = statusDestino;
@@ -228,15 +320,17 @@ export function NovoPedidoForm({
 
       if (statusDestino === 'Rascunho') {
         statusFinal = 'Rascunho';
-        etapasIniciais = [
-          {
-            etapa: 'Rascunho',
-            inicioEm: agora,
-            responsavelEmail: usuarioAtual.email,
-            responsavelNome: usuarioAtual.nome,
-          },
-        ];
-        acaoTexto = 'Rascunho salvo';
+        etapasIniciais = pedidoInicial?.etapas?.length
+          ? pedidoInicial.etapas
+          : [
+              {
+                etapa: 'Rascunho',
+                inicioEm: agora,
+                responsavelEmail: usuarioAtual.email,
+                responsavelNome: usuarioAtual.nome,
+              },
+            ];
+        acaoTexto = pedidoInicial ? 'Rascunho atualizado' : 'Rascunho salvo';
       } else if (prontaEntrega) {
         if (modalidadeProntaEntrega === 'retirada') {
           const retiradaHojeOuPassada = Boolean(dataRetirada && dataRetirada <= hojeISO);
@@ -350,7 +444,7 @@ export function NovoPedidoForm({
       }
 
       const novoPedido: Pedido = {
-        id: `temp-${Date.now()}`,
+        id: pedidoInicial?.id || `temp-${Date.now()}`,
         numero,
         modoTeste,
         prontaEntrega,
@@ -393,8 +487,8 @@ export function NovoPedidoForm({
         dataEntregaEfetiva: dataEntregaEfetivaInicial,
         quantidadeTotalSolicitada: quantidadeTotal,
         quantidadeTotalEntregue: qtdEntregueInicial,
-        criadoPor: usuarioAtual.nome,
-        criadoEm: agora,
+        criadoPor: pedidoInicial?.criadoPor || usuarioAtual.nome,
+        criadoEm: pedidoInicial?.criadoEm || agora,
         atualizadoEm: agora,
       };
 
@@ -406,11 +500,15 @@ export function NovoPedidoForm({
 
   return (
     <div className="space-y-5 max-w-5xl">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-[#3E2723]">Novo pedido</h1>
+          <h1 className="text-2xl font-bold text-[#3E2723]">
+            {estaEditando ? `Editar pedido ${pedidoInicial?.numero}` : 'Novo pedido'}
+          </h1>
           <p className="text-sm text-[#795548]">
-            Do atendimento à produção, sem perder os detalhes.
+            {estaEditando
+              ? `Editando informações do pedido (status atual: ${pedidoInicial?.status}). O histórico e as etapas serão preservados.`
+              : 'Do atendimento à produção, sem perder os detalhes.'}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -474,7 +572,7 @@ export function NovoPedidoForm({
               <input
                 type="text"
                 disabled
-                value="Gerado automaticamente ao salvar"
+                value={pedidoInicial?.numero || 'Gerado automaticamente ao salvar'}
                 className="w-full rounded-lg border border-[#E5DDD5] bg-[#FAF7F4] px-3 py-2 text-sm text-[#8D6E63]"
               />
             </div>
@@ -499,6 +597,9 @@ export function NovoPedidoForm({
                 className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
               >
                 <option value="">Selecione um cliente cadastrado</option>
+                {clienteAtualForaDaLista && (
+                  <option value={cliente}>{cliente} (atual do pedido)</option>
+                )}
                 {clientesAtivosOrdenados.map((c) => (
                   <option key={c.id} value={c.nome}>
                     {c.nome}
@@ -537,6 +638,7 @@ export function NovoPedidoForm({
                 className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
               >
                 <option value="">Selecione</option>
+                {vendedorAtualForaDaLista && <option value={vendedor}>{vendedor}</option>}
                 {ativos('vendedores').map((v) => (
                   <option key={v.id} value={v.nome}>
                     {v.nome}
@@ -555,6 +657,7 @@ export function NovoPedidoForm({
                 className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
               >
                 <option value="">Selecione</option>
+                {canalAtualForaDaLista && <option value={canalVenda}>{canalVenda}</option>}
                 {ativos('canaisVenda').map((c) => (
                   <option key={c.id} value={c.nome}>
                     {c.nome}
@@ -610,14 +713,25 @@ export function NovoPedidoForm({
             >
               Cancelar
             </button>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => finalizar('Rascunho')}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#D7CCC8] text-sm text-[#4E342E] hover:bg-[#FAF7F4]"
-            >
-              <Save className="w-4 h-4" /> Salvar rascunho
-            </button>
+            {estaEditando ? (
+              <button
+                type="button"
+                disabled={salvando}
+                onClick={salvarEdicao}
+                className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium"
+              >
+                <Save className="w-4 h-4" /> {salvando ? 'Salvando...' : 'Salvar alterações'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={salvando}
+                onClick={() => finalizar('Rascunho')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#D7CCC8] text-sm text-[#4E342E] hover:bg-[#FAF7F4]"
+              >
+                <Save className="w-4 h-4" /> Salvar rascunho
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setEtapa(2)}
@@ -658,6 +772,9 @@ export function NovoPedidoForm({
                     className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
                   >
                     <option value="">Selecione</option>
+                    {item.produto && !ativos('produtos').some((p) => p.nome === item.produto) && (
+                      <option value={item.produto}>{item.produto}</option>
+                    )}
                     {ativos('produtos').map((p) => (
                       <option key={p.id} value={p.nome}>
                         {p.nome}
@@ -778,6 +895,10 @@ export function NovoPedidoForm({
                     className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
                   >
                     <option value="">Selecione</option>
+                    {item.material &&
+                      !ativos('materiais').some((m) => m.nome === item.material) && (
+                        <option value={item.material}>{item.material}</option>
+                      )}
                     {ativos('materiais').map((m) => (
                       <option key={m.id} value={m.nome}>
                         {m.nome}
@@ -794,6 +915,9 @@ export function NovoPedidoForm({
                     className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
                   >
                     <option value="">Selecione</option>
+                    {item.cor && !ativos('cores').some((c) => c.nome === item.cor) && (
+                      <option value={item.cor}>{item.cor}</option>
+                    )}
                     {ativos('cores').map((c) => (
                       <option key={c.id} value={c.nome}>
                         {c.nome}
@@ -812,6 +936,10 @@ export function NovoPedidoForm({
                     className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
                   >
                     <option value="">Selecione</option>
+                    {item.acabamento &&
+                      !ativos('acabamentos').some((a) => a.nome === item.acabamento) && (
+                        <option value={item.acabamento}>{item.acabamento}</option>
+                      )}
                     {ativos('acabamentos').map((a) => (
                       <option key={a.id} value={a.nome}>
                         {a.nome}
@@ -830,6 +958,10 @@ export function NovoPedidoForm({
                     className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
                   >
                     <option value="">Selecione</option>
+                    {item.componentes &&
+                      !ativos('componentes').some((c) => c.nome === item.componentes) && (
+                        <option value={item.componentes}>{item.componentes}</option>
+                      )}
                     {ativos('componentes').map((c) => (
                       <option key={c.id} value={c.nome}>
                         {c.nome}
@@ -927,7 +1059,6 @@ export function NovoPedidoForm({
             </div>
           ))}
 
-          {/* Opção rápida de Pronta Entrega na Loja */}
           <div className="bg-emerald-50/70 rounded-xl border border-emerald-200 p-4">
             <label className="flex items-start gap-3 cursor-pointer">
               <input
@@ -962,7 +1093,7 @@ export function NovoPedidoForm({
               Soma dos itens: {formatarMoeda(somaItens)} ({quantidadeTotal} un.)
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => setEtapa(1)}
@@ -970,6 +1101,16 @@ export function NovoPedidoForm({
               >
                 Voltar
               </button>
+              {estaEditando && (
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={salvarEdicao}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium"
+                >
+                  <Save className="w-4 h-4" /> {salvando ? 'Salvando...' : 'Salvar alterações'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setEtapa(3)}
@@ -1146,6 +1287,10 @@ export function NovoPedidoForm({
                     className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
                   >
                     <option value="">Selecione</option>
+                    {tipoEntrega &&
+                      !ativos('formasEntrega').some((f) => f.nome === tipoEntrega) && (
+                        <option value={tipoEntrega}>{tipoEntrega}</option>
+                      )}
                     {ativos('formasEntrega').map((f) => (
                       <option key={f.id} value={f.nome}>
                         {f.nome}
@@ -1162,6 +1307,9 @@ export function NovoPedidoForm({
                     className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
                   >
                     <option value="">Selecione</option>
+                    {montagem && !ativos('tiposMontagem').some((m) => m.nome === montagem) && (
+                      <option value={montagem}>{montagem}</option>
+                    )}
                     {ativos('tiposMontagem').map((m) => (
                       <option key={m.id} value={m.nome}>
                         {m.nome}
@@ -1208,7 +1356,7 @@ export function NovoPedidoForm({
             </>
           )}
 
-          <div className="flex gap-3 pt-2">
+          <div className="flex flex-wrap gap-3 pt-2">
             <button
               type="button"
               onClick={() => setEtapa(2)}
@@ -1216,6 +1364,16 @@ export function NovoPedidoForm({
             >
               Voltar
             </button>
+            {estaEditando && (
+              <button
+                type="button"
+                disabled={salvando}
+                onClick={salvarEdicao}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium"
+              >
+                <Save className="w-4 h-4" /> {salvando ? 'Salvando...' : 'Salvar alterações'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setEtapa(4)}
@@ -1230,9 +1388,13 @@ export function NovoPedidoForm({
       {etapa === 4 && (
         <div className="bg-white rounded-xl border border-[#E5DDD5] p-6 space-y-5">
           <div>
-            <h2 className="text-lg font-bold text-[#3E2723]">4. Revisão e envio</h2>
+            <h2 className="text-lg font-bold text-[#3E2723]">
+              {estaEditando ? '4. Revisão das alterações' : '4. Revisão e envio'}
+            </h2>
             <p className="text-xs text-[#795548]">
-              {prontaEntrega
+              {estaEditando
+                ? 'Confira os dados atualizados antes de salvar no pedido.'
+                : prontaEntrega
                 ? 'Pedido a pronta entrega: pula análise técnica, aprovação e produção.'
                 : 'Confira os dados antes de registrar ou enviar diretamente para análise técnica.'}
             </p>
@@ -1342,56 +1504,80 @@ export function NovoPedidoForm({
             >
               Voltar
             </button>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => finalizar('Rascunho')}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#D7CCC8] text-sm text-[#4E342E] hover:bg-[#FAF7F4]"
-            >
-              <Save className="w-4 h-4" /> Salvar rascunho
-            </button>
 
-            {prontaEntrega ? (
-              modalidadeProntaEntrega === 'retirada' ? (
+            {estaEditando && !ehRascunhoEmEdicao ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onCancelar}
+                  className="px-4 py-2 rounded-lg border border-[#D7CCC8] text-sm text-[#5D4037] hover:bg-[#FAF7F4]"
+                >
+                  Cancelar
+                </button>
                 <button
                   type="button"
                   disabled={salvando}
-                  onClick={() => finalizar('Entregue')}
+                  onClick={salvarEdicao}
                   className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium"
                 >
-                  <Store className="w-4 h-4" />
-                  {dataRetirada && dataRetirada <= hojeISO
-                    ? 'Finalizar venda (Retirada na loja)'
-                    : 'Confirmar retirada agendada'}
+                  <Save className="w-4 h-4" />
+                  {salvando ? 'Salvando...' : 'Salvar alterações do pedido'}
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={salvando}
-                  onClick={() => finalizar('Em expedição')}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium"
-                >
-                  <Truck className="w-4 h-4" /> Enviar direto para Entregas
-                </button>
-              )
+              </>
             ) : (
               <>
                 <button
                   type="button"
                   disabled={salvando}
-                  onClick={() => finalizar('Registrado')}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#4E342E] hover:bg-[#3E2723] text-white text-sm font-medium"
+                  onClick={() => finalizar('Rascunho')}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#D7CCC8] text-sm text-[#4E342E] hover:bg-[#FAF7F4]"
                 >
-                  <CheckCircle className="w-4 h-4" /> Registrar pedido
+                  <Save className="w-4 h-4" /> Salvar rascunho
                 </button>
-                <button
-                  type="button"
-                  disabled={salvando}
-                  onClick={() => finalizar('Em análise técnica')}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium"
-                >
-                  <Send className="w-4 h-4" /> Enviar para análise técnica
-                </button>
+
+                {prontaEntrega ? (
+                  modalidadeProntaEntrega === 'retirada' ? (
+                    <button
+                      type="button"
+                      disabled={salvando}
+                      onClick={() => finalizar('Entregue')}
+                      className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium"
+                    >
+                      <Store className="w-4 h-4" />
+                      {dataRetirada && dataRetirada <= hojeISO
+                        ? 'Finalizar venda (Retirada na loja)'
+                        : 'Confirmar retirada agendada'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={salvando}
+                      onClick={() => finalizar('Em expedição')}
+                      className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium"
+                    >
+                      <Truck className="w-4 h-4" /> Enviar direto para Entregas
+                    </button>
+                  )
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={salvando}
+                      onClick={() => finalizar('Registrado')}
+                      className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#4E342E] hover:bg-[#3E2723] text-white text-sm font-medium"
+                    >
+                      <CheckCircle className="w-4 h-4" /> Registrar pedido
+                    </button>
+                    <button
+                      type="button"
+                      disabled={salvando}
+                      onClick={() => finalizar('Em análise técnica')}
+                      className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-sm font-medium"
+                    >
+                      <Send className="w-4 h-4" /> Enviar para análise técnica
+                    </button>
+                  </>
+                )}
               </>
             )}
           </div>
