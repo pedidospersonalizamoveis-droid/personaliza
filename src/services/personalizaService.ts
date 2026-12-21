@@ -1,6 +1,7 @@
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   onSnapshot,
@@ -59,6 +60,7 @@ function obterPermissoesPorPerfil(perfil?: string): UsuarioSistema['permissoes']
 
 function normalizarUsuario(dados: UsuarioSistema, emailChave: string): UsuarioSistema {
   const email = emailChave.trim().toLowerCase();
+  const base = obterPermissoesPorPerfil(dados.perfil);
   const temPermissoesValidas =
     dados.permissoes && typeof dados.permissoes.pedidos === 'boolean';
 
@@ -66,8 +68,8 @@ function normalizarUsuario(dados: UsuarioSistema, emailChave: string): UsuarioSi
     ...dados,
     email,
     permissoes: temPermissoesValidas
-      ? dados.permissoes
-      : obterPermissoesPorPerfil(dados.perfil),
+      ? { ...base, ...dados.permissoes }
+      : base,
   };
 }
 
@@ -113,6 +115,26 @@ export async function buscarUsuarioAutorizado(email: string): Promise<UsuarioSis
   return normalizarUsuario(dados, emailNormalizado);
 }
 
+export function observarUsuarioAtual(
+  email: string,
+  callback: (usuario: UsuarioSistema | null) => void
+) {
+  if (!db || !email) return () => {};
+  const emailNormalizado = email.trim().toLowerCase();
+  return onSnapshot(
+    doc(db, 'usuarios', emailNormalizado),
+    (snap) => {
+      if (!snap.exists()) {
+        callback(null);
+        return;
+      }
+      const dados = snap.data() as UsuarioSistema;
+      callback(normalizarUsuario(dados, emailNormalizado));
+    },
+    (err) => console.error('Erro ao observar usuário atual:', err)
+  );
+}
+
 export function observarUsuarios(callback: (lista: UsuarioSistema[]) => void) {
   if (!db) return () => {};
   return onSnapshot(
@@ -127,7 +149,10 @@ export function observarUsuarios(callback: (lista: UsuarioSistema[]) => void) {
   );
 }
 
-export async function salvarUsuarioAutorizado(usuario: UsuarioSistema): Promise<void> {
+export async function salvarUsuarioAutorizado(
+  usuario: UsuarioSistema,
+  emailAnterior?: string
+): Promise<void> {
   if (!db) return;
   const chave = usuario.email.trim().toLowerCase();
   if (!chave) throw new Error('Informe um endereço Gmail válido.');
@@ -141,6 +166,15 @@ export async function salvarUsuarioAutorizado(usuario: UsuarioSistema): Promise<
     },
     { merge: true }
   );
+
+  const anterior = (emailAnterior || '').trim().toLowerCase();
+  if (anterior && anterior !== chave) {
+    try {
+      await deleteDoc(doc(db, 'usuarios', anterior));
+    } catch (err) {
+      console.error('Erro ao remover e-mail anterior:', err);
+    }
+  }
 }
 
 // --- Pedidos ---
