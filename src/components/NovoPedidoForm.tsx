@@ -30,6 +30,7 @@ interface NovoPedidoFormProps {
   totalPedidosExistentes: number;
   onSalvarPedido: (pedido: Pedido, acaoDescricao: string) => Promise<void>;
   onCancelar: () => void;
+  onIrParaCadastrarCliente?: () => void;
 }
 
 function obterDataLocalISO() {
@@ -71,6 +72,7 @@ export function NovoPedidoForm({
   totalPedidosExistentes,
   onSalvarPedido,
   onCancelar,
+  onIrParaCadastrarCliente,
 }: NovoPedidoFormProps) {
   const [etapa, setEtapa] = useState<1 | 2 | 3 | 4>(1);
   const [salvando, setSalvando] = useState(false);
@@ -107,6 +109,15 @@ export function NovoPedidoForm({
   const ativos = (cat: CategoriaCadastro) =>
     (cadastros[cat] || []).filter((item) => item.ativo);
 
+  const clientesAtivosOrdenados = useMemo(
+    () =>
+      (cadastros.clientes || [])
+        .filter((item) => item.ativo)
+        .slice()
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
+    [cadastros.clientes]
+  );
+
   const somaItens = useMemo(() => {
     return itens.reduce((acc, it) => {
       const subtotal = Math.max(0, it.quantidade * it.valorUnitario - it.desconto);
@@ -119,18 +130,15 @@ export function NovoPedidoForm({
     [itens]
   );
 
-  function handleSelecionarOuDigitarCliente(valorDigitado: string) {
-    setCliente(valorDigitado);
-    const cadastrado = ativos('clientes').find(
-      (c) => c.nome.trim().toLowerCase() === valorDigitado.trim().toLowerCase()
-    );
+  function handleSelecionarCliente(nomeSelecionado: string) {
+    setCliente(nomeSelecionado);
+    const cadastrado = clientesAtivosOrdenados.find((c) => c.nome === nomeSelecionado);
     if (cadastrado) {
-      if (cadastrado.telefone && !telefone.trim()) {
-        setTelefone(cadastrado.telefone);
-      }
-      if (cadastrado.endereco && !enderecoEntrega.trim()) {
-        setEnderecoEntrega(cadastrado.endereco);
-      }
+      setTelefone(cadastrado.telefone || '');
+      setEnderecoEntrega(cadastrado.endereco || '');
+    } else {
+      setTelefone('');
+      setEnderecoEntrega('');
     }
   }
 
@@ -178,7 +186,7 @@ export function NovoPedidoForm({
 
     if (statusDestino !== 'Rascunho') {
       if (!cliente.trim() || !vendedor || !canalVenda) {
-        setErroValidacao('Preencha Cliente, Vendedor e Canal da venda na Etapa 1 antes de registrar.');
+        setErroValidacao('Selecione Cliente, Vendedor e Canal da venda na Etapa 1 antes de registrar.');
         setEtapa(1);
         return;
       }
@@ -485,19 +493,27 @@ export function NovoPedidoForm({
 
             <div>
               <label className="block text-xs font-medium text-[#5D4037] mb-1">Cliente *</label>
-              <input
-                type="text"
-                list="lista-clientes-cadastrados"
+              <select
                 value={cliente}
-                onChange={(e) => handleSelecionarOuDigitarCliente(e.target.value)}
-                placeholder="Selecione ou digite o nome do cliente"
-                className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
-              />
-              <datalist id="lista-clientes-cadastrados">
-                {ativos('clientes').map((c) => (
-                  <option key={c.id} value={c.nome} />
+                onChange={(e) => handleSelecionarCliente(e.target.value)}
+                className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
+              >
+                <option value="">Selecione um cliente cadastrado</option>
+                {clientesAtivosOrdenados.map((c) => (
+                  <option key={c.id} value={c.nome}>
+                    {c.nome}
+                  </option>
                 ))}
-              </datalist>
+              </select>
+              {onIrParaCadastrarCliente && (
+                <button
+                  type="button"
+                  onClick={onIrParaCadastrarCliente}
+                  className="mt-1 text-xs font-medium text-[#6D4C41] hover:text-[#3E2723] hover:underline"
+                >
+                  Cliente não encontrado? Ir para Cadastrar novo cliente
+                </button>
+              )}
             </div>
 
             <div>
@@ -968,7 +984,6 @@ export function NovoPedidoForm({
 
       {etapa === 3 && (
         <div className="bg-white rounded-xl border border-[#E5DDD5] p-6 space-y-5">
-          {/* Chave Pronta Entrega sempre visível nesta etapa */}
           <div className="bg-emerald-50/70 rounded-xl border border-emerald-200 p-4">
             <label className="flex items-start gap-3 cursor-pointer">
               <input
