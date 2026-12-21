@@ -46,6 +46,7 @@ import {
   observarCadastrosAuxiliares,
   observarMovimentacoes,
   observarPedidos,
+  observarUsuarioAtual,
   observarUsuarios,
   registrarMovimentacaoFirebase,
   salvarCadastroAuxiliar,
@@ -142,15 +143,24 @@ export default function App() {
 
   const autoFinalizadosRef = useRef<Set<string>>(new Set());
 
+  const emailLogado = usuarioAtual?.email || '';
+  const podeGerenciarUsuarios = Boolean(usuarioAtual?.permissoes?.gerenciarUsuarios);
+
   useEffect(() => {
-    if (!usuarioAtual || modoDemo || !isFirebaseConfigured) return;
+    if (!emailLogado || modoDemo || !isFirebaseConfigured) return;
+
+    const unsubMeuUsuario = observarUsuarioAtual(emailLogado, (atualizado) => {
+      if (!atualizado) return;
+      const seguro = garantirPermissoes(atualizado);
+      setUsuarioAtual((prev) => (prev ? { ...prev, ...seguro } : seguro));
+    });
 
     const unsubPedidos = observarPedidos(setPedidos);
     const unsubMov = observarMovimentacoes(setHistorico);
     const unsubCad = observarCadastrosAuxiliares((mapa) => {
       setCadastros((prev) => ({ ...prev, ...mapa }));
     });
-    const unsubUsers = usuarioAtual.permissoes?.gerenciarUsuarios
+    const unsubUsers = podeGerenciarUsuarios
       ? observarUsuarios((lista) => {
           const normalizados = lista.map(garantirPermissoes);
           const mesclados = SLOTS_INICIAIS_USUARIOS.map((slot) => {
@@ -188,12 +198,19 @@ export default function App() {
       : () => {};
 
     return () => {
+      unsubMeuUsuario();
       unsubPedidos();
       unsubMov();
       unsubCad();
       unsubUsers();
     };
-  }, [usuarioAtual, modoDemo]);
+  }, [emailLogado, podeGerenciarUsuarios, modoDemo]);
+
+  useEffect(() => {
+    if (tela === 'clientes' && usuarioAtual && !usuarioAtual.permissoes?.clientes) {
+      setTela('pedidos');
+    }
+  }, [tela, usuarioAtual]);
 
   useEffect(() => {
     if (!usuarioAtual) return;
@@ -448,9 +465,10 @@ export default function App() {
 
   async function handleSalvarUsuario(usuario: UsuarioSistema) {
     const seguro = garantirPermissoes(usuario);
+    const emailAnterior = usuarios.find((u) => u.id === seguro.id)?.email || '';
     setUsuarios((prev) => prev.map((u) => (u.id === seguro.id ? seguro : u)));
     if (!modoDemo && isFirebaseConfigured && seguro.email) {
-      await salvarUsuarioAutorizado(seguro);
+      await salvarUsuarioAutorizado(seguro, emailAnterior);
     }
   }
 
