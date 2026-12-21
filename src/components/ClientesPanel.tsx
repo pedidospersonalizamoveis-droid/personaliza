@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Users,
-  Plus,
+  UserPlus,
   Search,
   Pencil,
   CheckCircle2,
@@ -12,25 +11,22 @@ import {
   Save,
   X,
 } from 'lucide-react';
-import { ItemCadastro, Pedido } from '../types/personaliza';
+import { ItemCadastro } from '../types/personaliza';
 
 interface ClientesPanelProps {
   clientes: ItemCadastro[];
-  pedidos: Pedido[];
   podeEditar: boolean;
   onSalvarClientes: (itens: ItemCadastro[]) => Promise<void>;
 }
 
 export function ClientesPanel({
   clientes,
-  pedidos,
   podeEditar,
   onSalvarClientes,
 }: ClientesPanelProps) {
   const [busca, setBusca] = useState('');
   const [mostrarInativos, setMostrarInativos] = useState(false);
 
-  const [formAberto, setFormAberto] = useState(false);
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const [nome, setNome] = useState('');
   const [telefone, setTelefone] = useState('');
@@ -43,17 +39,6 @@ export function ClientesPanel({
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
-
-  const pedidosPorCliente = useMemo(() => {
-    const mapa = new Map<string, number>();
-    pedidos.forEach((p) => {
-      if (p.modoTeste || p.status === 'Cancelado') return;
-      const chave = p.cliente.trim().toLowerCase();
-      if (!chave) return;
-      mapa.set(chave, (mapa.get(chave) || 0) + 1);
-    });
-    return mapa;
-  }, [pedidos]);
 
   const clientesFiltrados = useMemo(() => {
     const termo = busca.trim().toLowerCase();
@@ -72,8 +57,7 @@ export function ClientesPanel({
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   }, [clientes, busca, mostrarInativos]);
 
-  function abrirNovoCadastro() {
-    setErro(null);
+  function limparFormulario() {
     setEditandoId(null);
     setNome('');
     setTelefone('');
@@ -82,10 +66,10 @@ export function ClientesPanel({
     setEndereco('');
     setObservacao('');
     setAtivo(true);
-    setFormAberto(true);
+    setErro(null);
   }
 
-  function abrirEdicao(cliente: ItemCadastro) {
+  function iniciarEdicao(cliente: ItemCadastro) {
     setErro(null);
     setEditandoId(cliente.id);
     setNome(cliente.nome || '');
@@ -95,13 +79,7 @@ export function ClientesPanel({
     setEndereco(cliente.endereco || '');
     setObservacao(cliente.observacao || '');
     setAtivo(cliente.ativo);
-    setFormAberto(true);
-  }
-
-  function fecharFormulario() {
-    setFormAberto(false);
-    setEditandoId(null);
-    setErro(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
   async function handleSalvar(e: React.FormEvent) {
@@ -142,11 +120,11 @@ export function ClientesPanel({
       await onSalvarClientes(novaLista);
       setMensagemSucesso(
         editandoId
-          ? 'Dados do cliente atualizados no banco de dados.'
-          : 'Cliente cadastrado com sucesso no banco de dados.'
+          ? 'Cliente atualizado no banco de dados.'
+          : 'Cliente cadastrado! Ele já aparece na lista de seleção de Novo pedido.'
       );
-      setTimeout(() => setMensagemSucesso(null), 3000);
-      fecharFormulario();
+      setTimeout(() => setMensagemSucesso(null), 3500);
+      limparFormulario();
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Erro ao salvar cliente no banco de dados.');
     } finally {
@@ -166,27 +144,15 @@ export function ClientesPanel({
 
   return (
     <div className="space-y-5 max-w-6xl">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-[#3E2723] flex items-center gap-2">
-            <Users className="w-6 h-6 text-[#6D4C41]" />
-            Clientes
-          </h1>
-          <p className="text-sm text-[#795548]">
-            Cadastre e mantenha os dados dos clientes salvos no banco de dados.
-          </p>
-        </div>
-
-        {podeEditar && !formAberto && (
-          <button
-            type="button"
-            onClick={abrirNovoCadastro}
-            className="inline-flex items-center justify-center gap-2 bg-[#4E342E] hover:bg-[#3E2723] text-white text-sm font-medium px-4 py-2.5 rounded-xl transition"
-          >
-            <Plus className="w-4 h-4" />
-            Novo cliente
-          </button>
-        )}
+      <div>
+        <h1 className="text-2xl font-bold text-[#3E2723] flex items-center gap-2">
+          <UserPlus className="w-6 h-6 text-[#6D4C41]" />
+          Cadastrar novo cliente
+        </h1>
+        <p className="text-sm text-[#795548]">
+          Os clientes cadastrados aqui ficam salvos no banco de dados e aparecem como opção em Novo
+          pedido.
+        </p>
       </div>
 
       {mensagemSucesso && (
@@ -195,23 +161,24 @@ export function ClientesPanel({
         </div>
       )}
 
-      {/* Formulário de Cadastro / Edição */}
-      {formAberto && podeEditar && (
+      {podeEditar && (
         <form
           onSubmit={handleSalvar}
           className="bg-white rounded-xl border border-[#D7CCC8] p-6 space-y-4"
         >
           <div className="flex items-center justify-between">
             <h2 className="text-base font-bold text-[#3E2723]">
-              {editandoId ? 'Editar cliente' : 'Cadastrar novo cliente'}
+              {editandoId ? 'Editando cliente cadastrado' : 'Dados do novo cliente'}
             </h2>
-            <button
-              type="button"
-              onClick={fecharFormulario}
-              className="p-1.5 rounded-lg text-[#8D6E63] hover:bg-[#FAF7F4]"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {editandoId && (
+              <button
+                type="button"
+                onClick={limparFormulario}
+                className="inline-flex items-center gap-1 text-xs text-[#8D6E63] hover:text-[#3E2723]"
+              >
+                <X className="w-4 h-4" /> Cancelar edição
+              </button>
+            )}
           </div>
 
           {erro && (
@@ -277,8 +244,8 @@ export function ClientesPanel({
                 onChange={(e) => setAtivo(e.target.value === 'ativo')}
                 className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm bg-white"
               >
-                <option value="ativo">Ativo</option>
-                <option value="inativo">Inativo</option>
+                <option value="ativo">Ativo (aparece em Novo pedido)</option>
+                <option value="inativo">Inativo (oculto em Novo pedido)</option>
               </select>
             </div>
 
@@ -296,14 +263,12 @@ export function ClientesPanel({
             </div>
 
             <div className="md:col-span-2 lg:col-span-3">
-              <label className="block text-xs font-medium text-[#5D4037] mb-1">
-                Observações do cliente
-              </label>
+              <label className="block text-xs font-medium text-[#5D4037] mb-1">Observações</label>
               <textarea
                 rows={2}
                 value={observacao}
                 onChange={(e) => setObservacao(e.target.value)}
-                placeholder="Preferências, ponto de referência, dados de contato adicional..."
+                placeholder="Ponto de referência, preferências de entrega..."
                 className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
               />
             </div>
@@ -313,52 +278,54 @@ export function ClientesPanel({
             <button
               type="submit"
               disabled={salvando}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#4E342E] hover:bg-[#3E2723] text-white text-sm font-medium"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#4E342E] hover:bg-[#3E2723] text-white text-sm font-medium"
             >
               <Save className="w-4 h-4" />
-              {salvando ? 'Salvando...' : 'Salvar cliente'}
+              {salvando
+                ? 'Salvando...'
+                : editandoId
+                ? 'Salvar alterações'
+                : 'Cadastrar cliente'}
             </button>
-            <button
-              type="button"
-              onClick={fecharFormulario}
-              className="px-4 py-2 rounded-lg border border-[#D7CCC8] text-sm text-[#5D4037] hover:bg-[#FAF7F4]"
-            >
-              Cancelar
-            </button>
+            {editandoId && (
+              <button
+                type="button"
+                onClick={limparFormulario}
+                className="px-4 py-2.5 rounded-lg border border-[#D7CCC8] text-sm text-[#5D4037] hover:bg-[#FAF7F4]"
+              >
+                Cancelar
+              </button>
+            )}
           </div>
         </form>
       )}
 
-      {/* Barra de Busca e Filtros */}
-      <div className="bg-white rounded-xl border border-[#E5DDD5] p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[240px]">
-          <Search className="w-4 h-4 text-[#8D6E63] absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar cliente por nome, telefone, CPF/CNPJ ou endereço..."
-            className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-[#D7CCC8] focus:outline-none focus:border-[#4E342E]"
-          />
+      <div className="bg-white rounded-xl border border-[#E5DDD5] overflow-hidden">
+        <div className="p-4 border-b border-[#EFE9E1] flex flex-wrap items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-[240px]">
+            <Search className="w-4 h-4 text-[#8D6E63] absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar cliente cadastrado..."
+              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-[#D7CCC8] focus:outline-none focus:border-[#4E342E]"
+            />
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs text-[#5D4037] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={mostrarInativos}
+              onChange={(e) => setMostrarInativos(e.target.checked)}
+              className="rounded accent-[#4E342E]"
+            />
+            Mostrar inativos
+          </label>
+
+          <span className="text-xs text-[#8D6E63]">{totalAtivos} cliente(s) ativo(s)</span>
         </div>
 
-        <label className="inline-flex items-center gap-2 text-xs text-[#5D4037] cursor-pointer">
-          <input
-            type="checkbox"
-            checked={mostrarInativos}
-            onChange={(e) => setMostrarInativos(e.target.checked)}
-            className="rounded accent-[#4E342E]"
-          />
-          Mostrar clientes inativos
-        </label>
-
-        <span className="text-xs text-[#8D6E63]">
-          {clientesFiltrados.length} exibido(s) • {totalAtivos} ativo(s)
-        </span>
-      </div>
-
-      {/* Lista de Clientes */}
-      <div className="bg-white rounded-xl border border-[#E5DDD5] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-[#FAF7F4] text-[#5D4037] border-b border-[#E5DDD5] text-xs uppercase">
@@ -366,7 +333,6 @@ export function ClientesPanel({
                 <th className="py-3 px-4">Cliente</th>
                 <th className="py-3 px-4">Contato</th>
                 <th className="py-3 px-4">Endereço</th>
-                <th className="py-3 px-4 text-center">Pedidos</th>
                 <th className="py-3 px-4">Status</th>
                 {podeEditar && <th className="py-3 px-4 text-right">Ações</th>}
               </tr>
@@ -374,95 +340,87 @@ export function ClientesPanel({
             <tbody className="divide-y divide-[#EFE9E1]">
               {clientesFiltrados.length === 0 ? (
                 <tr>
-                  <td colSpan={podeEditar ? 6 : 5} className="py-10 text-center text-[#8D6E63]">
-                    Nenhum cliente encontrado. Clique em <strong>Novo cliente</strong> para
-                    cadastrar.
+                  <td colSpan={podeEditar ? 5 : 4} className="py-8 text-center text-[#8D6E63]">
+                    Nenhum cliente cadastrado encontrado.
                   </td>
                 </tr>
               ) : (
-                clientesFiltrados.map((c) => {
-                  const qtdPedidos = pedidosPorCliente.get(c.nome.trim().toLowerCase()) || 0;
-                  return (
-                    <tr key={c.id} className="hover:bg-[#FCFBF9]">
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-[#3E2723]">{c.nome}</div>
-                        {c.cpfCnpj && (
-                          <div className="text-xs text-[#8D6E63]">Doc.: {c.cpfCnpj}</div>
-                        )}
-                        {c.observacao && (
-                          <div className="text-xs text-[#795548] mt-0.5">{c.observacao}</div>
-                        )}
-                      </td>
+                clientesFiltrados.map((c) => (
+                  <tr key={c.id} className="hover:bg-[#FCFBF9]">
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-[#3E2723]">{c.nome}</div>
+                      {c.cpfCnpj && (
+                        <div className="text-xs text-[#8D6E63]">Doc.: {c.cpfCnpj}</div>
+                      )}
+                      {c.observacao && (
+                        <div className="text-xs text-[#795548] mt-0.5">{c.observacao}</div>
+                      )}
+                    </td>
 
-                      <td className="py-3 px-4 text-xs text-[#5D4037] space-y-1">
-                        {c.telefone ? (
-                          <div className="flex items-center gap-1.5">
-                            <Phone className="w-3.5 h-3.5 text-[#8D6E63]" />
-                            {c.telefone}
-                          </div>
+                    <td className="py-3 px-4 text-xs text-[#5D4037] space-y-1">
+                      {c.telefone ? (
+                        <div className="flex items-center gap-1.5">
+                          <Phone className="w-3.5 h-3.5 text-[#8D6E63]" />
+                          {c.telefone}
+                        </div>
+                      ) : (
+                        <span className="text-[#8D6E63]">Sem telefone</span>
+                      )}
+                      {c.email && (
+                        <div className="flex items-center gap-1.5">
+                          <Mail className="w-3.5 h-3.5 text-[#8D6E63]" />
+                          {c.email}
+                        </div>
+                      )}
+                    </td>
+
+                    <td className="py-3 px-4 text-xs text-[#5D4037] max-w-xs">
+                      {c.endereco ? (
+                        <div className="flex items-start gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-[#8D6E63] shrink-0 mt-0.5" />
+                          <span>{c.endereco}</span>
+                        </div>
+                      ) : (
+                        <span className="text-[#8D6E63]">—</span>
+                      )}
+                    </td>
+
+                    <td className="py-3 px-4">
+                      <button
+                        type="button"
+                        disabled={!podeEditar}
+                        onClick={() => alternarStatus(c)}
+                        className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-0.5 rounded-full border ${
+                          c.ativo
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            : 'bg-stone-100 text-stone-600 border-stone-200'
+                        }`}
+                      >
+                        {c.ativo ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3" /> Ativo
+                          </>
                         ) : (
-                          <span className="text-[#8D6E63]">Sem telefone</span>
+                          <>
+                            <XCircle className="w-3 h-3" /> Inativo
+                          </>
                         )}
-                        {c.email && (
-                          <div className="flex items-center gap-1.5">
-                            <Mail className="w-3.5 h-3.5 text-[#8D6E63]" />
-                            {c.email}
-                          </div>
-                        )}
-                      </td>
+                      </button>
+                    </td>
 
-                      <td className="py-3 px-4 text-xs text-[#5D4037] max-w-xs">
-                        {c.endereco ? (
-                          <div className="flex items-start gap-1.5">
-                            <MapPin className="w-3.5 h-3.5 text-[#8D6E63] shrink-0 mt-0.5" />
-                            <span>{c.endereco}</span>
-                          </div>
-                        ) : (
-                          <span className="text-[#8D6E63]">—</span>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4 text-center text-xs font-semibold text-[#3E2723]">
-                        {qtdPedidos}
-                      </td>
-
-                      <td className="py-3 px-4">
+                    {podeEditar && (
+                      <td className="py-3 px-4 text-right">
                         <button
                           type="button"
-                          disabled={!podeEditar}
-                          onClick={() => alternarStatus(c)}
-                          className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-0.5 rounded-full border ${
-                            c.ativo
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                              : 'bg-stone-100 text-stone-600 border-stone-200'
-                          }`}
+                          onClick={() => iniciarEdicao(c)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[#4E342E] hover:underline"
                         >
-                          {c.ativo ? (
-                            <>
-                              <CheckCircle2 className="w-3 h-3" /> Ativo
-                            </>
-                          ) : (
-                            <>
-                              <XCircle className="w-3 h-3" /> Inativo
-                            </>
-                          )}
+                          <Pencil className="w-3.5 h-3.5" /> Editar
                         </button>
                       </td>
-
-                      {podeEditar && (
-                        <td className="py-3 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => abrirEdicao(c)}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-[#4E342E] hover:underline"
-                          >
-                            <Pencil className="w-3.5 h-3.5" /> Editar
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })
+                    )}
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
