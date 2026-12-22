@@ -9,6 +9,7 @@ import {
   PackageCheck,
   Store,
   Truck,
+  Calendar,
 } from 'lucide-react';
 import {
   AnexoProduto,
@@ -40,6 +41,21 @@ function obterDataLocalISO() {
   const mes = String(d.getMonth() + 1).padStart(2, '0');
   const dia = String(d.getDate()).padStart(2, '0');
   return `${ano}-${mes}-${dia}`;
+}
+
+function isoParaDataInput(valor?: string): string {
+  if (!valor) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(valor)) return valor;
+  const d = new Date(valor);
+  if (Number.isNaN(d.getTime())) return valor.slice(0, 10);
+  const ano = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
+function dataInputParaISO(dataStr: string): string {
+  return `${dataStr}T15:00:00.000Z`;
 }
 
 function criarItemVazio(): ItemPedido {
@@ -79,6 +95,17 @@ export function NovoPedidoForm({
   const estaEditando = Boolean(pedidoInicial);
   const ehRascunhoEmEdicao = pedidoInicial?.status === 'Rascunho';
 
+  const dataEntregaInicialRaw =
+    pedidoInicial?.dataEntregaEfetiva ||
+    pedidoInicial?.entregas?.[pedidoInicial.entregas.length - 1]?.dataEntrega ||
+    pedidoInicial?.etapas?.find((e) => e.etapa === 'Entregue')?.conclusaoEm ||
+    '';
+  const dataEntregaInicialInput = isoParaDataInput(dataEntregaInicialRaw);
+  const prazoValidadoInicialInput = isoParaDataInput(pedidoInicial?.prazoValidado);
+  const pedidoFoiEntregue = Boolean(
+    pedidoInicial?.status === 'Entregue' || dataEntregaInicialRaw
+  );
+
   const [etapa, setEtapa] = useState<1 | 2 | 3 | 4>(1);
   const [salvando, setSalvando] = useState(false);
   const [erroValidacao, setErroValidacao] = useState<string | null>(null);
@@ -114,8 +141,10 @@ export function NovoPedidoForm({
     pedidoInicial?.dataRetirada || obterDataLocalISO()
   );
 
-  // Fluxo normal (produção)
+  // Fluxo normal (produção) e datas do OTIF
   const [prazoSolicitado, setPrazoSolicitado] = useState(pedidoInicial?.prazoSolicitado || '');
+  const [prazoValidado, setPrazoValidado] = useState(prazoValidadoInicialInput);
+  const [dataEntregaEfetiva, setDataEntregaEfetiva] = useState(dataEntregaInicialInput);
   const [tipoEntrega, setTipoEntrega] = useState(pedidoInicial?.tipoEntrega || '');
   const [montagem, setMontagem] = useState(pedidoInicial?.montagem || '');
   const [enderecoEntrega, setEnderecoEntrega] = useState(pedidoInicial?.enderecoEntrega || '');
@@ -161,6 +190,21 @@ export function NovoPedidoForm({
     () => itens.reduce((acc, it) => acc + (Number(it.quantidade) || 0), 0),
     [itens]
   );
+
+  const prazoReferenciaOtif =
+    prazoValidado || (prontaEntrega && modalidadeProntaEntrega === 'retirada' ? dataRetirada : '');
+  const qtdEntregueAtual = pedidoInicial?.quantidadeTotalEntregue || 0;
+  const otifNoPrazoPrevisto =
+    Boolean(dataEntregaEfetiva && prazoReferenciaOtif) &&
+    dataEntregaEfetiva <= prazoReferenciaOtif;
+  const otifCompletoPrevisto = qtdEntregueAtual >= quantidadeTotal;
+
+  function handleAlterarPrazoValidado(novaData: string) {
+    setPrazoValidado(novaData);
+    if (prontaEntrega && modalidadeProntaEntrega === 'retirada') {
+      setDataRetirada(novaData);
+    }
+  }
 
   function handleSelecionarCliente(nomeSelecionado: string) {
     setCliente(nomeSelecionado);
@@ -255,6 +299,42 @@ export function NovoPedidoForm({
     try {
       const agora = new Date().toISOString();
       const valorFinal = valorTotalVendido > 0 ? valorTotalVendido : somaItens;
+      const prazoValidadoFinal =
+        prazoValidado ||
+        (prontaEntrega && modalidadeProntaEntrega === 'retirada' ? dataRetirada : '');
+
+      const alterouDataEntrega =
+        Boolean(dataEntregaEfetiva) && dataEntregaEfetiva !== dataEntregaInicialInput;
+      const novaDataEntregaISO = dataEntregaEfetiva
+        ? alterouDataEntrega
+          ? dataInputParaISO(dataEntregaEfetiva)
+          : pedidoInicial.dataEntregaEfetiva || dataInputParaISO(dataEntregaEfetiva)
+        : pedidoInicial.dataEntregaEfetiva;
+
+      let entregasAtualizadas = pedidoInicial.entregas || [];
+      if (alterouDataEntrega && novaDataEntregaISO && entregasAtualizadas.length > 0) {
+        entregasAtualizadas = entregasAtualizadas.map((ent, idx) => {
+          const ehUltima = idx === entregasAtualizadas.length - 1;
+          const dataEntInput = isoParaDataInput(ent.dataEntrega);
+          if (ehUltima || (dataEntInput && dataEntInput > dataEntregaEfetiva)) {
+            return { ...ent, dataEntrega: novaDataEntregaISO };
+          }
+          return ent;
+        });
+      }
+
+      let etapasAtualizadas = pedidoInicial.etapas || [];
+      if (alterouDataEntrega && novaDataEntregaISO && etapasAtualizadas.length > 0) {
+        etapasAtualizadas = etapasAtualizadas.map((et) =>
+          et.etapa === 'Entregue'
+            ? {
+                ...et,
+                inicioEm: novaDataEntregaISO,
+                conclusaoEm: novaDataEntregaISO,
+              }
+            : et
+        );
+      }
 
       const pedidoAtualizado: Pedido = {
         ...pedidoInicial,
@@ -276,6 +356,7 @@ export function NovoPedidoForm({
             ? dataRetirada
             : dataVenda
           : prazoSolicitado,
+        prazoValidado: prazoValidadoFinal,
         tipoEntrega: prontaEntrega
           ? modalidadeProntaEntrega === 'retirada'
             ? 'Retirada na Loja'
@@ -288,11 +369,24 @@ export function NovoPedidoForm({
             : enderecoEntrega.trim(),
         observacoesEntrega: observacoesEntrega.trim(),
         clienteAprovouEspecificacoes: prontaEntrega ? true : clienteAprovouEspecificacoes,
+        etapas: etapasAtualizadas,
+        entregas: entregasAtualizadas,
+        dataEntregaEfetiva: novaDataEntregaISO,
         quantidadeTotalSolicitada: quantidadeTotal,
         atualizadoEm: agora,
       };
 
-      await onSalvarPedido(pedidoAtualizado, 'Dados do pedido editados');
+      const partesAcao = ['Dados do pedido editados'];
+      if (alterouDataEntrega) {
+        partesAcao.push(`entrega ajustada para ${formatarDataCurta(dataEntregaEfetiva)}`);
+      }
+      if (prazoValidadoFinal !== prazoValidadoInicialInput) {
+        partesAcao.push(
+          `prazo validado ajustado para ${formatarDataCurta(prazoValidadoFinal)}`
+        );
+      }
+
+      await onSalvarPedido(pedidoAtualizado, partesAcao.join(' • '));
     } finally {
       setSalvando(false);
     }
@@ -548,6 +642,83 @@ export function NovoPedidoForm({
           </button>
         ))}
       </div>
+
+      {estaEditando && (
+        <div className="bg-amber-50/70 rounded-xl border border-amber-200 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#3E2723]">
+              <Calendar className="w-4 h-4 text-amber-800" />
+              Datas e cálculo do OTIF
+            </div>
+
+            {pedidoFoiEntregue && prazoReferenciaOtif && dataEntregaEfetiva && (
+              <span
+                className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                  otifNoPrazoPrevisto && otifCompletoPrevisto
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : otifNoPrazoPrevisto
+                    ? 'bg-amber-100 text-amber-900'
+                    : 'bg-red-100 text-red-800'
+                }`}
+              >
+                {otifNoPrazoPrevisto && otifCompletoPrevisto
+                  ? 'OTIF previsto: No prazo e completo'
+                  : otifNoPrazoPrevisto
+                  ? `No prazo • Atenção: qtd. entregue (${qtdEntregueAtual}) < solicitada (${quantidadeTotal})`
+                  : `OTIF previsto: Fora do prazo (meta ${formatarDataCurta(prazoReferenciaOtif)})`}
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end">
+            <div>
+              <label className="block text-xs font-medium text-[#5D4037] mb-1">
+                Prazo validado (meta do OTIF)
+              </label>
+              <input
+                type="date"
+                value={prazoValidado}
+                onChange={(e) => handleAlterarPrazoValidado(e.target.value)}
+                className="w-full rounded-lg border border-[#D7CCC8] bg-white px-3 py-2 text-sm"
+              />
+            </div>
+
+            {pedidoFoiEntregue && (
+              <div>
+                <label className="block text-xs font-medium text-[#5D4037] mb-1">
+                  Data efetiva de entrega / conclusão
+                </label>
+                <input
+                  type="date"
+                  value={dataEntregaEfetiva}
+                  onChange={(e) => setDataEntregaEfetiva(e.target.value)}
+                  className="w-full rounded-lg border border-[#D7CCC8] bg-white px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            <div>
+              <button
+                type="button"
+                disabled={salvando}
+                onClick={salvarEdicao}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium"
+              >
+                <Save className="w-4 h-4" />
+                {salvando ? 'Salvando...' : 'Salvar datas e alterações'}
+              </button>
+            </div>
+          </div>
+
+          {pedidoFoiEntregue && (
+            <p className="text-xs text-[#6D4C41]">
+              Você pode ajustar a data efetiva de entrega mesmo após o pedido estar finalizado ou
+              atrasado. Ao salvar, a data de entrega, o registro em <code>entregas</code> e a etapa{' '}
+              <strong>Entregue</strong> são atualizados juntos para recalcular o OTIF.
+            </p>
+          )}
+        </div>
+      )}
 
       {erroValidacao && (
         <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm">
@@ -1215,7 +1386,13 @@ export function NovoPedidoForm({
                     type="date"
                     required
                     value={dataRetirada}
-                    onChange={(e) => setDataRetirada(e.target.value)}
+                    onChange={(e) => {
+                      const novaData = e.target.value;
+                      setDataRetirada(novaData);
+                      if (estaEditando && prontaEntrega && modalidadeProntaEntrega === 'retirada') {
+                        setPrazoValidado(novaData);
+                      }
+                    }}
                     className="w-full rounded-lg border border-[#D7CCC8] px-3 py-2 text-sm"
                   />
                   <p className="text-xs text-[#795548]">
@@ -1259,8 +1436,8 @@ export function NovoPedidoForm({
               <div>
                 <h2 className="text-lg font-bold text-[#3E2723]">3. Entrega e montagem</h2>
                 <p className="text-xs text-[#795548]">
-                  O prazo validado para cálculo do OTIF é definido na aprovação técnica, não nesta
-                  etapa.
+                  O prazo validado para cálculo do OTIF é definido na aprovação técnica (e pode ser
+                  ajustado no quadro de Datas acima durante a edição).
                 </p>
               </div>
 
@@ -1478,6 +1655,23 @@ export function NovoPedidoForm({
                     {tipoEntrega || '—'} • {montagem || '—'}
                   </span>
                 </div>
+              </>
+            )}
+
+            {estaEditando && (
+              <>
+                <div>
+                  <span className="text-xs text-[#8D6E63] block">Prazo validado (OTIF)</span>
+                  <span className="font-medium">{formatarDataCurta(prazoReferenciaOtif)}</span>
+                </div>
+                {pedidoFoiEntregue && (
+                  <div>
+                    <span className="text-xs text-[#8D6E63] block">
+                      Data efetiva de entrega
+                    </span>
+                    <span className="font-medium">{formatarDataCurta(dataEntregaEfetiva)}</span>
+                  </div>
+                )}
               </>
             )}
 
